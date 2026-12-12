@@ -828,3 +828,39 @@ fn inventory(root: &Path) -> (Vec<PathBuf>, u64) {
     }
     (files, state.finish())
 }
+
+#[test]
+fn thousand_assets_move_reimport_and_rebuild() {
+    let root = std::env::temp_dir().join(format!(
+        "ridge-import-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let old = root.join("old");
+    let new = root.join("new");
+    fs::create_dir_all(&old).unwrap();
+    for i in 0..1000 {
+        fs::write(
+            old.join(format!("{i:04}.obj")),
+            format!("# {i}\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"),
+        )
+        .unwrap();
+    }
+    let ids = |root: &Path| {
+        let lib = Library::scan(root);
+        assert!(lib.errors.is_empty());
+        lib.ids
+            .into_keys()
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let original = ids(&root);
+    assert_eq!(original.len(), 1000);
+    fs::rename(&old, &new).unwrap();
+    assert_eq!(ids(&root), original);
+    fs::write(new.join("0000.obj"), "v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3\n").unwrap();
+    assert_eq!(ids(&root).intersection(&original).count(), 999);
+    fs::remove_dir_all(root).unwrap();
+}

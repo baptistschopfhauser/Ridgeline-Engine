@@ -99,7 +99,16 @@ impl Studio {
                 } else {
                     self.play_zoom
                 };
-                (pos, angle, zoom)
+                if rt.scene().game.bay && rt.car.is_some() {
+                    let (sn, cs) = angle.sin_cos();
+                    (
+                        [pos[0] + sn * 2.25, 1.55, pos[2] - cs * 2.25],
+                        angle,
+                        dim.1 as f64 * 1.25 / 12.,
+                    )
+                } else {
+                    (pos, angle, zoom)
+                }
             } else {
                 (self.center, self.angle, self.zoom)
             };
@@ -114,7 +123,11 @@ impl Studio {
                         target: view.0,
                         yaw: view.1,
                         zoom: view.2,
-                        pitch: (!play).then_some(self.fly.pitch),
+                        pitch: if play && pose.is_some() && self.scene.game.bay {
+                            Some(0.185)
+                        } else {
+                            (!play).then_some(self.fly.pitch)
+                        },
                         perspective: self.frame.perspective,
                     },
                     selected: (!play).then_some(self.sel),
@@ -153,6 +166,148 @@ impl Studio {
                 );
             }
             return;
+        }
+        if let Some(rt) = &self.runtime
+            && let Some(car) = &rt.car
+            && let Some(run) = &car.run
+        {
+            let top = if self.standalone { 18 } else { 62 };
+            let mint = 0x65ffe1;
+            let dark = 0x101827;
+            let gold = 0xffce68;
+            let clock = |s: f64| format!("{:02}:{:05.2}", s as u32 / 60, s % 60.);
+            let [tx, tz] = run.target();
+            let [x, _, z] = car.position;
+            let angle = (tx - x).atan2(z - tz) - car.yaw;
+            let direction = if angle.cos() < -0.55 {
+                "U-TURN"
+            } else if angle.sin() > 0.26 {
+                "RIGHT  >"
+            } else if angle.sin() < -0.26 {
+                "<  LEFT"
+            } else {
+                "AHEAD"
+            };
+            if w >= 540 && h >= 330 {
+                g.soft(18, top, 268, 98, dark);
+                g.block(18, top, 4, 98, mint);
+                g.text(33, top + 10, mint, "MERIDIAN BAY    /    SUNSET RUN");
+                g.text(
+                    33,
+                    top + 34,
+                    TEXT,
+                    &format!(
+                        "LAP {:02}    {}    Gate {:02} / 12",
+                        run.laps + 1,
+                        clock(run.elapsed),
+                        run.gate + 1
+                    ),
+                );
+                g.text(
+                    33,
+                    top + 56,
+                    gold,
+                    &format!(
+                        "{}   {:.0} m     {}",
+                        direction,
+                        run.distance(car.position),
+                        if run.flash > 0. { "CLEAR" } else { "" }
+                    ),
+                );
+                g.text(
+                    33,
+                    top + 77,
+                    DIM,
+                    &format!(
+                        "BEST   {}     Penalty +{:.0}s",
+                        run.best.map_or("--:--.--".into(), clock),
+                        run.penalty
+                    ),
+                );
+                let (mx, my) = (w - 189, top);
+                g.soft(mx, my, 171, 171, dark);
+                for j in -2..=2 {
+                    let dx = (32. - (x + 32.).rem_euclid(64.)) * 0.54;
+                    let dz = (32. - (z + 32.).rem_euclid(64.)) * 0.54;
+                    let px = 85 + j * 35 + dx as i32;
+                    let py = 85 + j * 35 + dz as i32;
+                    if (5..166).contains(&px) {
+                        g.block(mx + px - 3, my + 5, 6, 161, 0x35405a);
+                    }
+                    if (5..166).contains(&py) {
+                        g.block(mx + 5, my + py - 3, 161, 6, 0x35405a);
+                    }
+                }
+                for (i, [a, b]) in openworld_engine::bay::ROUTE.iter().enumerate() {
+                    let dx = (a - x) * 0.54;
+                    let dz = (b - z) * 0.54;
+                    if i != run.gate && dx.abs().max(dz.abs()) < 78. {
+                        g.block(mx + 83 + dx as i32, my + 83 + dz as i32, 4, 4, 0xa595d9);
+                    }
+                }
+                let scale = 0.54_f64.min(77. / (tx - x).abs().max((tz - z).abs()).max(1.));
+                g.soft(
+                    mx + 80 + ((tx - x) * scale) as i32,
+                    my + 80 + ((tz - z) * scale) as i32,
+                    11,
+                    11,
+                    mint,
+                );
+                g.soft(mx + 80, my + 80, 11, 11, 0xff6532);
+                g.block(
+                    mx + 83 + (car.yaw.sin() * 9.) as i32,
+                    my + 83 - (car.yaw.cos() * 9.) as i32,
+                    5,
+                    5,
+                    TEXT,
+                );
+                g.soft(18, h - 91, 250, 69, dark);
+                g.text(
+                    32,
+                    h - 82,
+                    TEXT,
+                    &format!(
+                        "{:03.0} KM/H    {}    {}",
+                        car.speed.abs() * 3.6,
+                        if car.speed < 0. { "REV" } else { "DRIVE" },
+                        if run.slide {
+                            "SLIDE"
+                        } else if run.thrust {
+                            "BOOST"
+                        } else {
+                            ""
+                        }
+                    ),
+                );
+                g.block(32, h - 57, 220, 7, 0x374360);
+                g.block(32, h - 57, (220. * run.boost) as i32, 7, mint);
+                g.text(32, h - 45, DIM, "SHIFT   Boost      E   Handbrake");
+                if w > 890 && run.running && !rt.paused {
+                    g.soft(w - 464, h - 53, 446, 31, dark);
+                    g.text(
+                        w - 451,
+                        h - 47,
+                        TEXT,
+                        "WASD   Drive    C   Recover    R   Restart    Space   Pause    Esc   Exit",
+                    );
+                }
+                if rt.paused || !run.running {
+                    g.soft(w / 2 - 145, h - 62, 290, 38, dark);
+                    g.text(
+                        w / 2 - 124,
+                        h - 52,
+                        mint,
+                        if rt.paused {
+                            "PAUSED    /    Space to resume"
+                        } else {
+                            "W   Start the clock   /   Explore freely"
+                        },
+                    );
+                }
+            }
+            if self.standalone {
+                return;
+            }
         }
         if self.standalone {
             g.block(20, 82, 210, 26, BASE);
@@ -251,7 +406,7 @@ impl Studio {
         g.block(0, 0, w, 51, PANEL);
         g.cube(16, 18, ACCENT);
         g.text(41, 17, TEXT, "RIDGELINE");
-        g.text(124, 17, DIM, "0.12");
+        g.text(124, 17, DIM, "0.16");
         g.block(176, 12, 1, 27, 0x353942);
         g.block(0, 49, w, 2, BASE);
         if !play && w >= 1200 {
@@ -559,6 +714,9 @@ impl Studio {
                     0x75dfaa
                 },
             );
+            if self.scene.game.bay {
+                return;
+            }
             g.block(14, h - 43, 482, 29, BASE);
             g.text(
                 24,
@@ -692,7 +850,14 @@ impl Studio {
                     Field(parent),
                     self.field == Some(parent),
                 );
-                g.text(r + 15, 472, DIM, "Pickups count on contact.");
+                button(
+                    r + 15,
+                    463,
+                    207,
+                    "Drop   /   root box",
+                    SetBehavior(Behavior::Drop),
+                    o.behavior == Behavior::Drop,
+                );
                 g.text(r + 15, 497, DIM, "R restarts the simulation.");
             }
         } else if let Some(o) = self.scene.objects.get(self.sel) {
@@ -942,10 +1107,94 @@ impl Studio {
             button(110, y + 8, 92, "Console", Dock(1), self.layout.dock == 1);
             button(208, y + 8, 106, "Timeline", Dock(2), self.layout.dock == 2);
             #[cfg(windows)]
-            if r > 700 {
+            if r > 700 && self.layout.dock != 3 {
                 button(r - 102, y + 8, 90, "Float", Detach, false);
             }
-            if self.layout.dock == 1 {
+            if self.layout.dock == 3 {
+                use openworld_engine::graph::{NAMES, Node::*};
+                button(324, y + 8, 92, "Graph", Dock(3), true);
+                button(423, y + 8, 72, "Zoom", GraphZoom, self.graph_zoom);
+                button(502, y + 8, 72, "WGSL", GraphExport, false);
+                button(581, y + 8, 72, "Clear", GraphEdit(9), false);
+                let graph = self
+                    .scene
+                    .objects
+                    .get(self.sel)
+                    .and_then(|o| o.surface.graph);
+                for (i, name) in NAMES.iter().enumerate() {
+                    button(
+                        12 + i as i32 * 145,
+                        y + 43,
+                        138,
+                        name,
+                        GraphEdit(i as u8),
+                        graph.is_some_and(|g| g.preset == i as u8),
+                    );
+                }
+                if let Some(graph) = graph {
+                    let width = if self.graph_zoom {
+                        ((r - 42) / 4).min(230)
+                    } else {
+                        ((r - 42) / 4).min(160)
+                    };
+                    let nodes = graph.nodes;
+                    let titles = [
+                        format!("{:?}", nodes[0]),
+                        match nodes[1] {
+                            Noise(_) => "Noise",
+                            Checker(_) => "Checker",
+                            _ => "Bands",
+                        }
+                        .to_string(),
+                        "Swap A / B".into(),
+                        match nodes[5] {
+                            Output(2) => "Color A",
+                            Output(3) => "Color B",
+                            _ => "Mix > PBR",
+                        }
+                        .to_string(),
+                    ];
+                    g.block(20, y + 112, width * 3 + 12, 2, 0x68dbc6);
+                    for i in 0..4 {
+                        let x = 12 + i * (width + 6);
+                        g.block(x, y + 80, width - 6, 75, BASE);
+                        g.text(
+                            x + 7,
+                            y + 85,
+                            ACCENT,
+                            ["UV SCALE", "PATTERN", "COLORS", "OUTPUT"][i as usize],
+                        );
+                        button(
+                            x + 6,
+                            y + 110,
+                            width - 18,
+                            &titles[i as usize],
+                            GraphEdit(i as u8 + 4),
+                            false,
+                        );
+                        if i == 2 {
+                            for j in 0..2 {
+                                if let Color(c) = nodes[2 + j] {
+                                    g.block(
+                                        x + 7 + j as i32 * (width / 2 - 9),
+                                        y + 141,
+                                        width / 2 - 11,
+                                        9,
+                                        c,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    g.text(
+                        16,
+                        y + 94,
+                        DIM,
+                        "Choose a preset to connect UV, pattern, colors and PBR output.",
+                    );
+                }
+            } else if self.layout.dock == 1 {
                 g.text(337, y + 13, DIM, "SESSION   /   Latest messages first");
                 for (i, msg) in self
                     .messages
@@ -1004,6 +1253,9 @@ impl Studio {
                 self.field == Some(f),
             );
             button(498, y + 8, 85, "City Run", District, false);
+            if r > 960 {
+                button(717, y + 8, 137, "Meridian Bay", Bay, false);
+            }
             if r > 820 {
                 button(591, y + 8, 118, "Material Lab", Lab, false);
             }
@@ -1053,7 +1305,8 @@ impl Studio {
                 button(661, y + 8, 86, "Console", Dock(1), false);
                 button(753, y + 8, 92, "Timeline", Dock(2), false);
                 if r > 1030 {
-                    g.text(862, y + 13, DIM, "Right click to inspect");
+                    button(852, y + 8, 77, "Graph", Dock(3), false);
+                    button(935, y + 8, 92, "Favorites", Filter(3), self.filter == 3);
                 }
             }
             for (i, t) in ["All", "Meshes", "Textures"].into_iter().enumerate() {
@@ -1105,6 +1358,7 @@ impl Studio {
                 })
                 .filter(|(_, i)| {
                     self.filter == 0
+                        || (self.filter == 3 && self.layout.favorites.contains(&i.id))
                         || self.filter
                             == if matches!(i.data, Data::Model(_)) {
                                 1
@@ -1241,6 +1495,17 @@ impl Studio {
                 g.text(x + dx + 10, y + dy + 5, TEXT, t);
                 self.buttons.push((area, a))
             };
+            control(
+                452,
+                8,
+                119,
+                if self.layout.favorites.contains(&it.id) {
+                    "Unfavorite"
+                } else {
+                    "Favorite"
+                },
+                Favorite(i),
+            );
             control(579, 8, 66, "Close", ClosePreview);
             control(342, 151, 284, verb, Use(i));
             if matches!(it.data, Data::Model(_)) {

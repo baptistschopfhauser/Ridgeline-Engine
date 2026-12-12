@@ -8,9 +8,12 @@ pub enum Behavior {
     Spin,
     Hover,
     Pickup,
+    Drop,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default, Deserialize, Serialize)]
 pub struct Game {
+    #[serde(default)]
+    pub bay: bool,
     #[serde(default)]
     pub exposure: f32,
     #[serde(default)]
@@ -22,7 +25,7 @@ use ridgeline_kernel::{Hierarchy, Phase, Plugin, Schedule};
 fn animate(scene: &mut Scene, time: f64) {
     for o in &mut scene.objects {
         match o.behavior {
-            Behavior::Static => (),
+            Behavior::Static | Behavior::Drop => (),
             Behavior::Spin | Behavior::Pickup => {
                 o.rotation = (o.rotation + o.rate * STEP).rem_euclid(360.)
             }
@@ -34,6 +37,7 @@ fn animate(scene: &mut Scene, time: f64) {
     }
 }
 pub struct Runtime {
+    falling: std::collections::BTreeMap<u32, f64>,
     systems: Schedule<Scene>,
     graph: Hierarchy,
     local: Option<Scene>,
@@ -63,6 +67,9 @@ impl Runtime {
             None
         } else {
             let mut d = Drive::new(0.);
+            if source.game.bay {
+                d.run = Some(Default::default());
+            }
             d.position = [x, 0.55, z];
             d.yaw = yaw;
             d.update_tiles();
@@ -93,6 +100,12 @@ impl Runtime {
                 .objects
                 .iter()
                 .map(|o| (o.position, o.rotation))
+                .collect(),
+            falling: scene
+                .objects
+                .iter()
+                .filter(|o| o.parent.is_none() && o.behavior == Behavior::Drop)
+                .map(|o| (o.id, 0.))
                 .collect(),
             systems,
             graph,
@@ -143,6 +156,9 @@ impl Runtime {
         self.events.clear();
         let time = self.seconds();
         let local = self.local.as_mut().unwrap_or(&mut self.scene);
+        if !self.falling.is_empty() {
+            drop_boxes(local, &mut self.falling);
+        }
         self.systems.run(Phase::Fixed, local, time);
         if let Some(local) = &self.local {
             for (dst, src) in self.scene.objects.iter_mut().zip(&local.objects) {
@@ -210,6 +226,12 @@ impl Runtime {
             if self.collected == self.total {
                 self.finish = Some(time)
             }
+        }
+    }
+    pub fn recover(&mut self) {
+        if let Some(d) = &mut self.car {
+            d.recover_bay();
+            self.previous = None;
         }
     }
     pub fn hud(&self) -> String {
@@ -322,4 +344,84 @@ fn hierarchy_migration_and_repeated_play() {
         assert!((r.scene.objects[1].position[0] + 4.).abs() < 1e-8);
         assert_eq!(r.graph.entities.len(), 3);
     }
+}
+
+// Fixed vertical motion for root boxes. Process lower supports first.
+fn drop_boxes(scene: &mut Scene, speeds: &mut std::collections::BTreeMap<u32, f64>) {
+    let mut order: Vec<_> = scene
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| o.behavior == Behavior::Drop && o.parent.is_none())
+        .map(|(i, _)| i)
+        .collect();
+    order.sort_by(|&a, &b| scene.objects[a].position[1].total_cmp(&scene.objects[b].position[1]));
+    for i in order {
+        let o = &scene.objects[i];
+        let half = o.scale[1] * 0.5;
+        let bottom = o.position[1] - half;
+        let speed = speeds.entry(o.id).or_default();
+        *speed -= 9.81 * STEP;
+        let next = bottom + *speed * STEP;
+        let mut floor: f64 = 0.;
+        for p in &scene.objects {
+            if p.parent.is_some()
+                || !p.surface.collision
+                || !matches!(p.behavior, Behavior::Static | Behavior::Drop)
+                || p.id == o.id
+            {
+                continue;
+            }
+            let top = p.position[1] + p.scale[1] * 0.5;
+            if top <= bottom + 1e-7
+                && top > floor
+                && [0, 2].into_iter().all(|k| {
+                    (o.position[k] - p.position[k]).abs() < (o.scale[k] + p.scale[k]) * 0.5
+                })
+            {
+                floor = top;
+            }
+        }
+        if next <= floor {
+            *speed = 0.;
+        }
+        scene.objects[i].position[1] = half + next.max(floor);
+    }
+}
+pub fn playground() -> Scene {
+    let mut s = Scene {
+        version: 3,
+        ..Default::default()
+    };
+    for (i, o) in s.objects.iter_mut().enumerate() {
+        o.position = [0., [0.25, 4., 9.][i], -9.];
+        o.scale = if i == 0 {
+            [6., 0.5, 6.]
+        } else {
+            o.behavior = Behavior::Drop;
+            [2.; 3]
+        };
+        o.name = format!("Stack {i}");
+        o.surface.tint = Some([0x467796, 0xff9638, 0x42d7bb][i]);
+    }
+    s
+}
+#[test]
+fn stack_and_fast_drop() {
+    let s = playground();
+    for fps in [30, 60, 144] {
+        let mut rt = Runtime::new(&s);
+        for frame in 0..fps * 4 {
+            for _ in frame * 60 / fps..(frame + 1) * 60 / fps {
+                rt.step(&Input::default(), 0.);
+            }
+        }
+        assert_eq!(rt.scene.objects[1].position[1], 1.5);
+        assert_eq!(rt.scene.objects[2].position[1], 3.5);
+    }
+    let mut rt = Runtime::new(&s);
+    rt.falling.insert(s.objects[1].id, -1000.);
+    rt.step(&Input::default(), 0.);
+    assert_eq!(rt.scene.objects[1].position[1], 1.5);
+    assert_eq!(s.objects[1].position[1], 4.);
 }

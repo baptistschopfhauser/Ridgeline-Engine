@@ -158,6 +158,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                             PostMessageW(hwnd, WM_APP, 0, 0);
                         }
                         32 if app.runtime.is_some() => app.act(Pause),
+                        67 if app.runtime.is_some() => app.runtime.as_mut().unwrap().recover(),
                         82 if app.runtime.is_some() => app.act(Restart),
                         89 if ctrl => app.act(Redo),
                         68 if ctrl => app.act(Duplicate),
@@ -526,6 +527,18 @@ fn editor_snapshot() {
         app.act(Action::SceneTab(false));
         app.act(Action::Dock(0));
         assert_eq!(app.scene.objects.len(), 260);
+        app.act(Action::Bay);
+        app.act(Action::Play);
+        app.standalone = true;
+        app.draw(Canvas(dc), w, h);
+        GdiFlush();
+        fs::write(
+            "target/bay.bgra",
+            std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
+        )
+        .unwrap();
+        app.standalone = false;
+        app.act(Action::Play);
         app.act(Action::Lab);
         app.draw(Canvas(dc), w, h);
         GdiFlush();
@@ -534,6 +547,16 @@ fn editor_snapshot() {
             std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
         )
         .unwrap();
+        app.act(Action::Dock(3));
+        app.act(Action::GraphEdit(1));
+        app.draw(Canvas(dc), w, h);
+        GdiFlush();
+        fs::write(
+            "target/graph.bgra",
+            std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
+        )
+        .unwrap();
+        app.act(Action::Dock(0));
         app.material = false;
         app.act(Action::Home);
         if app.frame.gpu_active() {

@@ -183,6 +183,16 @@ enum Action {
     ResetMaterial,
     LightingPage,
     Lab,
+    Playground,
+    Bay,
+    AxisView(u8),
+    Orbit,
+    Sensitivity,
+    Favorite(usize),
+    Family(i8),
+    GraphEdit(u8),
+    GraphZoom,
+    GraphExport,
     FinishToggle,
     CycleLamp,
     Sphere,
@@ -283,6 +293,7 @@ struct Studio {
     layout: workspace::Layout,
     other: Option<Box<workspace::Document>>,
     second: bool,
+    graph_zoom: bool,
     command_row: usize,
     messages: std::collections::VecDeque<String>,
     standalone: bool,
@@ -331,6 +342,7 @@ impl Studio {
             layout: workspace::Layout::load(),
             other: None,
             second: false,
+            graph_zoom: false,
             command_row: 0,
             messages: Default::default(),
             standalone,
@@ -441,6 +453,14 @@ impl Studio {
                 Ok(_) if self.cancel.load(std::sync::atomic::Ordering::Relaxed) => {
                     self.status = "Asset refresh cancelled".into();
                     self.lib.signature = assets::signature(Path::new(assets::ROOT));
+                }
+                Ok(lib) if !lib.errors.is_empty() && !self.lib.items.is_empty() => {
+                    self.lib.signature = lib.signature;
+                    self.lib.errors = lib.errors;
+                    self.status = format!(
+                        "Refresh rejected, keeping previous assets / {}",
+                        self.lib.errors[0]
+                    );
                 }
                 Ok(lib) => {
                     self.inspect = None;
@@ -697,8 +717,92 @@ impl Studio {
                 self.game_tab = true;
                 return;
             }
+            AxisView(mode) => {
+                use std::f64::consts::{FRAC_PI_2, PI};
+                (self.angle, self.fly.pitch) = match mode {
+                    1 => (PI, 0.),
+                    2 => (0., FRAC_PI_2),
+                    3 => (0., -FRAC_PI_2),
+                    4 => (FRAC_PI_2, 0.),
+                    5 => (-FRAC_PI_2, 0.),
+                    _ => (0., 0.),
+                };
+                self.frame.perspective = false;
+                return;
+            }
+            Orbit => {
+                self.layout.orbit = !self.layout.orbit;
+                if self.layout.orbit
+                    && let Some(o) = self.scene.objects.get(self.sel)
+                {
+                    self.center = o.position;
+                }
+                self.status = format!("Orbit {}", self.layout.orbit);
+                self.layout.persist();
+                return;
+            }
+            Sensitivity => {
+                self.layout.sensitivity = (self.layout.sensitivity % 4 + 1) % 4;
+                self.layout.persist();
+                self.status = format!(
+                    "Look sensitivity {}%",
+                    [100, 50, 150, 200][self.layout.sensitivity as usize]
+                );
+                return;
+            }
+            Favorite(i) => {
+                if let Some(it) = self.lib.items.get(i) {
+                    if !self.layout.favorites.remove(&it.id) {
+                        self.layout.favorites.insert(it.id.clone());
+                    }
+                    self.layout.persist();
+                }
+                return;
+            }
+            GraphZoom => {
+                self.graph_zoom = !self.graph_zoom;
+                return;
+            }
+            GraphExport => {
+                if let Some(o) = self.scene.objects.get(self.sel)
+                    && let Some(graph) = o.surface.graph
+                {
+                    let path = format!("project-data/material-{}.wgsl", o.id);
+                    self.status = match graph.wgsl().map_err(io::Error::other).and_then(|code| {
+                        fs::create_dir_all("project-data")?;
+                        recovery::replace(&path, code.as_bytes())
+                    }) {
+                        Ok(()) => format!("Generated {path}"),
+                        Err(e) => e.to_string(),
+                    };
+                } else {
+                    self.status = "Choose a material preset first".into();
+                }
+                return;
+            }
             LightingPage => {
                 self.lighting_page = !self.lighting_page;
+                return;
+            }
+            Playground => {
+                self.replace_scene(
+                    openworld_engine::runtime::playground(),
+                    "Physics playground / F5".into(),
+                );
+                self.center = [0., 2., -9.];
+                self.zoom = 18.;
+                self.catalog.resolve(&self.lib, &self.scene);
+                return;
+            }
+            Bay => {
+                self.replace_scene(
+                    openworld_engine::bay::scene(),
+                    "Meridian Bay   /   F5 to drive".into(),
+                );
+                self.center = [0., 1., -12.];
+                self.angle = 0.;
+                self.zoom = 18.;
+                self.catalog.resolve(&self.lib, &self.scene);
                 return;
             }
             Lab => {
@@ -819,6 +923,9 @@ impl Studio {
                 return;
             }
             Filter(i) => {
+                self.layout.dock = 0;
+                self.levels.show = false;
+                self.browser = true;
                 self.filter = i;
                 self.page = 0;
                 return;
@@ -927,6 +1034,9 @@ impl Studio {
                 }
             }
             SetBehavior(kind) => {
+                if kind == Behavior::Drop {
+                    self.scene.version = 3;
+                }
                 if let Some(o) = self.scene.objects.get_mut(self.sel) {
                     o.behavior = kind
                 }
@@ -963,9 +1073,79 @@ impl Studio {
                     o.surface.collision = !o.surface.collision
                 }
             }
+            Family(sign) => {
+                let Some(root) = self.scene.objects.get(self.sel) else {
+                    return;
+                };
+                let mut ids = std::collections::HashSet::from([root.id]);
+                let Ok(tree) = ridgeline_kernel::Hierarchy::build(
+                    self.scene.objects.iter().map(|o| (o.id, o.parent)),
+                ) else {
+                    return;
+                };
+                for (i, p) in tree.order {
+                    if ids.contains(&self.scene.objects[p].id) {
+                        ids.insert(self.scene.objects[i].id);
+                    }
+                }
+                for o in &mut self.scene.objects {
+                    if ids.contains(&o.id) {
+                        o.position[0] += self.step * sign as f64;
+                    }
+                }
+            }
+            GraphEdit(op) => {
+                use openworld_engine::graph::{Graph, Node::*};
+                let Some(o) = self.scene.objects.get_mut(self.sel) else {
+                    self.status = "Select an object first".into();
+                    return;
+                };
+                let mut graph = o.surface.graph.unwrap_or_else(|| Graph::preset(0));
+                if op == 9 {
+                    o.surface.graph = None;
+                } else {
+                    match op {
+                        0..=3 => {
+                            graph = Graph::preset(op);
+                            let m = o.surface.pbr.get_or_insert_default();
+                            m.metallic = [0.1, 0.72, 0., 0.][op as usize];
+                            m.roughness = [0.15, 0.31, 0.2, 0.84][op as usize];
+                            o.surface.tint = None;
+                        }
+                        4 => {
+                            if let UV(k) = graph.nodes[0] {
+                                graph.nodes[0] = UV(if k >= 32 { 1 } else { k * 2 });
+                            }
+                        }
+                        5 => {
+                            graph.nodes[1] = match graph.nodes[1] {
+                                Noise(_) => Bands(0),
+                                Bands(_) => Checker(0),
+                                _ => Noise(0),
+                            }
+                        }
+                        6 => graph.nodes.swap(2, 3),
+                        7 => {
+                            graph.nodes[5] = match graph.nodes[5] {
+                                Output(4) => Output(2),
+                                Output(2) => Output(3),
+                                _ => Output(4),
+                            }
+                        }
+                        8 => graph.nodes[4] = Mix(2, 3, 5),
+                        _ => return,
+                    }
+                    if let Err(e) = graph.validate() {
+                        self.status = e;
+                        return;
+                    }
+                    self.scene.version = 3;
+                    o.surface.graph = Some(graph);
+                }
+            }
             FinishToggle | CycleLamp | Sphere | Address | Alpha => {
                 if let Some(o) = self.scene.objects.get_mut(self.sel) {
-                    self.scene.version = 2;
+                    self.scene.version = self.scene.version.max(2);
                     if matches!(a, FinishToggle) && o.surface.pbr.is_some() {
                         o.surface.pbr = None;
                     } else {
@@ -982,6 +1162,7 @@ impl Studio {
             }
             ResetMaterial => {
                 if let Some(o) = self.scene.objects.get_mut(self.sel) {
+                    o.surface.graph = None;
                     o.surface.pbr = None;
                     o.surface.tint = None;
                     o.surface.uv = [1.; 2];
@@ -1131,6 +1312,12 @@ impl Studio {
         if let Some(d) = &mut self.runtime {
             if d.paused {
                 return;
+            }
+            if let Some(car) = &mut d.car
+                && let Some(run) = &mut car.run
+            {
+                run.thrust = key(16) > 0.;
+                run.slide = key(b'E') > 0.;
             }
             self.acc += dt;
             while self.acc >= openworld_engine::STEP {

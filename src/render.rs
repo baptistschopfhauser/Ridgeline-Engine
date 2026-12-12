@@ -1,3 +1,5 @@
+#[path = "bay_render.rs"]
+mod bay_render;
 #[cfg(windows)]
 #[path = "d3d.rs"]
 mod d3d;
@@ -31,6 +33,7 @@ f 5/1 8/2 4/3 1/4",
 });
 #[derive(Default)]
 pub struct Frame {
+    graph_cache: std::collections::HashMap<crate::graph::Graph, Texture>,
     #[cfg(windows)]
     gpu: Option<d3d::Gpu>,
     #[cfg(windows)]
@@ -463,7 +466,11 @@ impl Frame {
         if let Some(gpu) = &mut self.gpu {
             gpu.begin(w, h, self.inv);
         }
-        self.floor(&cam, drive.map(|d| d.road_x).or(scene.road.then_some(0.)));
+        if scene.game.bay {
+            self.boulevard(&cam);
+        } else {
+            self.floor(&cam, drive.map(|d| d.road_x).or(scene.road.then_some(0.)));
+        }
         for o in &scene.objects {
             if o.surface.pbr.is_some_and(|p| p.sphere) {
                 self.sphere_shadow(&cam, o.position, o.scale);
@@ -491,6 +498,10 @@ impl Frame {
             .filter_map(|o| crate::lighting::Lamp::from(o, cam.origin))
             .take(16)
             .collect();
+        let mut cache = std::mem::take(&mut self.graph_cache);
+        if cache.len() > 128 {
+            cache.clear();
+        }
         for (i, o) in scene.objects.iter().enumerate() {
             let mesh = match o.asset.as_ref().and_then(|id| lib.get(id)) {
                 Some(Data::Model(m)) => m,
@@ -501,10 +512,16 @@ impl Frame {
             } else {
                 mesh
             };
-            let texture = match o.texture.as_ref().and_then(|id| lib.get(id)) {
+            let baked = o.surface.graph.and_then(|graph| {
+                if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(graph) {
+                    slot.insert(graph.bake().ok()?);
+                }
+                cache.get(&graph)
+            });
+            let texture = baked.or_else(|| match o.texture.as_ref().and_then(|id| lib.get(id)) {
                 Some(Data::Image(t)) => Some(t),
                 _ => mesh.embedded.as_ref(),
-            };
+            });
             let color = if o.asset.is_some() {
                 0xa3cadd
             } else {
@@ -530,7 +547,10 @@ impl Frame {
                 },
             );
         }
-        if let Some(d) = drive {
+        self.graph_cache = cache;
+        if scene.game.bay {
+            self.city(&cam, drive);
+        } else if let Some(d) = drive {
             let solid = |color| Material {
                 texture: None,
                 tilt: [0.; 2],

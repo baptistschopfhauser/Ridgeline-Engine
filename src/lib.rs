@@ -12,8 +12,10 @@
 //! assert_eq!(frame.rgb.len(),320*180);
 //! ```
 pub mod assets;
+pub mod bay;
 mod collision;
 mod glb;
+pub mod graph;
 mod jpeg;
 pub mod lighting;
 pub mod racing;
@@ -35,6 +37,8 @@ pub const EARTH_TEST_OFFSET: f64 = 6_378_137.0;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Surface {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<graph::Graph>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pbr: Option<lighting::Finish>,
     pub tint: Option<u32>,
     pub uv: [f32; 2],
@@ -43,6 +47,7 @@ pub struct Surface {
 impl Default for Surface {
     fn default() -> Self {
         Self {
+            graph: None,
             pbr: None,
             tint: None,
             uv: [1.; 2],
@@ -144,6 +149,15 @@ impl Scene {
     }
     pub fn validate(&self) -> io::Result<()> {
         let mut ids = std::collections::HashSet::new();
+        let mut graphs = std::collections::HashSet::new();
+        for graph in self.objects.iter().filter_map(|o| o.surface.graph) {
+            if self.version < 3 || (graphs.insert(graph) && graphs.len() > 128) {
+                return Err(io::Error::other(
+                    "Graph requires schema 3 and at most 128 variants",
+                ));
+            }
+            graph.validate().map_err(io::Error::other)?;
+        }
         if !(-8.0..=8.0).contains(&self.game.exposure)
             || (self.version == 1
                 && (self.game.exposure != 0.
@@ -181,7 +195,8 @@ impl Scene {
             .spawn
             .iter()
             .any(|a| !a.is_finite() || a.abs() > 1e9)
-            || !(1..=2).contains(&self.version)
+            || !(1..=3).contains(&self.version)
+            || (self.game.bay && self.version != 3)
             || self.objects.len() > 2_000
             || self.objects.iter().any(|o| {
                 o.id == 0
@@ -213,7 +228,7 @@ pub fn valid_asset(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct Input {
     pub throttle: f64,
     pub steering: f64,
@@ -266,6 +281,7 @@ impl WorldTile {
 
 #[derive(Serialize)]
 pub struct Drive {
+    pub run: Option<bay::Run>,
     pub position: [f64; 3],
     pub yaw: f64,
     pub speed: f64,
@@ -280,6 +296,7 @@ pub struct Drive {
 impl Drive {
     pub fn new(offset: f64) -> Self {
         let mut drive = Self {
+            run: None,
             position: [offset, 0.55, 0.],
             yaw: 0.,
             speed: 0.,
@@ -298,18 +315,25 @@ impl Drive {
         self.step_indexed(input, scene, None)
     }
     fn step_indexed(&mut self, input: &Input, scene: &Scene, index: Option<&collision::Index>) {
-        let grip: f64 = if (self.position[0] - self.road_x).abs() <= 4. {
-            1.
+        let paved = if self.run.is_some() {
+            bay::asphalt(self.position[0], self.position[2])
         } else {
-            0.48
+            (self.position[0] - self.road_x).abs() <= 4.
         };
+        let grip: f64 = if paved { 1. } else { 0.48 };
         let (sin, cos) = self.yaw.sin_cos();
         let forward = self.velocity[0] * sin - self.velocity[1] * cos;
         let target_steering = input.steering.clamp(-1., 1.);
         self.steering += (target_steering - self.steering) * (1. - (-11. * STEP).exp());
         let steer_angle = self.steering * 0.53 / (1. + forward.abs() * 0.026);
         let turn_rate = forward * steer_angle.tan() / 2.65;
-        let max_turn_rate = 9.81 * grip / forward.abs().max(2.);
+        let slide = self.run.as_ref().is_some_and(|r| r.slide);
+        let max_turn_rate = if self.run.is_some() {
+            if slide { 2.6 } else { 1.75 }
+        } else {
+            9.81 * grip / forward.abs().max(2.)
+        };
+        let turn_rate = if slide { turn_rate * 1.6 } else { turn_rate };
         self.yaw = (self.yaw + turn_rate.clamp(-max_turn_rate, max_turn_rate) * STEP)
             .rem_euclid(std::f64::consts::TAU);
 
@@ -326,11 +350,38 @@ impl Drive {
             14.
         };
         let drag = if grip == 1. { 0.21 } else { 0.92 };
-        let driven = forward + throttle * acceleration * grip * STEP;
+        let mut turbo = false;
+        if let Some(run) = &mut self.run {
+            turbo = run.thrust && run.boost > 0. && throttle > 0. && paved;
+            run.boost = (run.boost
+                + if turbo {
+                    -STEP * 0.32
+                } else if !run.thrust {
+                    STEP * 0.055
+                } else {
+                    0.
+                })
+            .clamp(0., 1.);
+            run.lean += (self.steering * (forward / 25.).clamp(-1., 1.) * 6. - run.lean) * 0.12;
+            run.squat += ((if braking { -4. } else { throttle * 1.7 }) - run.squat) * 0.1;
+        }
+        let driven =
+            forward + (throttle * acceleration * grip + if turbo { 17. } else { 0. }) * STEP;
         let forward = if braking { driven.max(0.) } else { driven };
-        self.speed =
-            (forward * (-drag * STEP).exp()).clamp(-8., if grip == 1. { 39. } else { 18. });
-        let side = side * (-7. * grip * STEP).exp();
+        self.speed = (forward * (-drag * STEP).exp()).clamp(
+            -8.,
+            if turbo {
+                54.
+            } else if grip == 1. {
+                39.
+            } else {
+                18.
+            },
+        );
+        let side = side * (if slide { -2.5 } else { -7. } * grip * STEP).exp();
+        if slide {
+            self.speed *= 0.995;
+        }
         self.velocity = [
             self.speed * sin + side * cos,
             -self.speed * cos + side * sin,
@@ -360,6 +411,9 @@ impl Drive {
             self.speed = 0.;
         } else {
             self.position = next;
+        }
+        if let Some(run) = &mut self.run {
+            run.update(self.position, self.speed);
         }
         self.update_tiles();
     }

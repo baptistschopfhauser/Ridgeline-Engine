@@ -2,15 +2,39 @@
 
 A native 3D game engine and scene editor written in Rust. Build a scene, fly through it, and press **F5** to play it without leaving the editor.
 
-**[0.12.0 Windows Stable](RELEASE.md)** | Windows CPU and experimental Direct3D 11 | Linux CPU validation pending
+**[0.16.0 Windows Stable](RELEASE.md)** | Windows CPU and experimental Direct3D 11 | Linux CPU validation pending
 
-![Material Lab with a roughness and metallic sweep, two local lights and the PBR Inspector](docs/materials.png)
+## Meridian Bay
+
+![Meridian Bay at sunset with the next gate and street map](docs/bay.png)
+
+Extract **Ridgeline-Meridian-Bay-0.16.0.zip** and start **Player.exe**. In the editor, save your work first, press **Ctrl+P**, search for **Meridian Bay**, then press **Enter** and **F5**. The template replaces the active scene. Stop Play and use Undo to return. The command-line option `--build-bay` exports a fresh copy.
+
+Explore the street grid or chase the highlighted gate. Take the first right after the second gate. Pass all 12 gates in order to record a lap. The best time lasts until you restart. Buildings stream around the car on a repeating grid. This is a solo time trial with no AI traffic.
+
+| Keys | Driving |
+| --- | --- |
+| W / S | Accelerate / brake and reverse |
+| A / D | Steer |
+| Shift / E | Boost / handbrake |
+| C | Recover with a three-second penalty |
+| Space / R | Pause / restart |
+| Esc | Leave Play |
+
+## Editor additions
+
+- Search **Ctrl+P** for aligned views, camera sensitivity, orbit or Move hierarchy. The hierarchy commands move a branch along X in one undo step.
+- Try **Physics playground** and press F5. In Game, **Drop** applies vertical gravity to root boxes. Use unrotated boxes with clear space above a support. This solver handles vertical contact with the ground, static boxes and other dropping boxes. Slopes, joint constraints and general rigid-body dynamics remain open.
+- Use Favorite in the asset preview. Search for **Show favorite assets**. Favorites follow content hashes. A failed refresh retains the last valid library in memory.
+- Open Material Lab, select a sphere and search for **Material graph**. Try a preset, change the UV scale or pattern and swap the colors. The fixed graph bakes a texture for preview and playback. WGSL exports source only. Glass and foliage are surface presets without refraction or subsurface scattering.
+
+![Material graph on a selected Material Lab sphere](docs/graph.png)
 
 [Quick start](#quick-start) · [Editor controls](#editor-controls) · [German guide](docs/guide-de.md) · [Roadmap](DEVELOPMENT_PLAN.md) · [Backlog](DEVELOPMENT_BACKLOG.csv)
 
 ## Quick start
 
-For the Windows package, extract the ZIP to a writable folder and launch `Ridgeline-0.12.0.exe`. New projects start on CPU. Existing projects keep their renderer preference. Use `--cpu` to override it. See [save recovery and release scope](RELEASE.md).
+For the Windows package, extract the ZIP to a writable folder and launch `Ridgeline-0.16.0.exe`. New projects start on CPU. Existing projects keep their renderer preference. Use `--cpu` to override it. See [save recovery and release scope](RELEASE.md).
 
 ### Try Material Lab
 
@@ -100,5 +124,6 @@ Ridgeline Engine is licensed under the [MIT License](LICENSE).
 | 0.10 | Dockable workspace, multiple scenes and viewports | Two scenes, independent cameras, floating Windows session tools |
 | 0.11 | Runtime kernel | Stable IDs, hierarchy, static systems, headless simulation |
 | 0.12 | Material Lab | Windows CPU release with optional experimental D3D11 |
+| 0.13–0.16 | Viewport, physics, assets and graph | Windows CPU subset and Meridian Bay |
 
 Press **F8** on Windows to switch between CPU and GPU in the editor or player. The editor remembers your choice per project. Use **F5** to play and **Esc** to stop. See [preview measurements and limitations](PREVIEW.md).

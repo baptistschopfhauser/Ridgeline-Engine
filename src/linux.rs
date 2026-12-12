@@ -296,6 +296,7 @@ pub(super) fn run() {
                         match key {
                             112 if ctrl => app.open_commands(),
                             32 if app.runtime.is_some() => app.act(Pause),
+                            99 if app.runtime.is_some() => app.runtime.as_mut().unwrap().recover(),
                             114 if app.runtime.is_some() => app.act(Restart),
                             121 if ctrl => app.act(Redo),
                             100 if ctrl => app.act(Duplicate),

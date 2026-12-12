@@ -88,9 +88,14 @@ impl Studio {
         }
         self.fly.anchor = Some((x, y));
         let old = self.forward();
-        self.angle += (x - a) as f64 * 0.004;
-        self.fly.pitch = (self.fly.pitch + (y - b) as f64 * 0.004).clamp(-1.54, 1.54);
+        let sensitivity = [0.004, 0.002, 0.006, 0.008][self.layout.sensitivity as usize % 4];
+        self.angle += (x - a) as f64 * sensitivity;
+        self.fly.pitch = (self.fly.pitch + (y - b) as f64 * sensitivity).clamp(-1.54, 1.54);
         let d = self.distance();
+        if self.layout.orbit {
+            self.repaint = true;
+            return;
+        }
         let next = self.forward();
         for i in 0..3 {
             self.center[i] += d * (next[i] - old[i]);

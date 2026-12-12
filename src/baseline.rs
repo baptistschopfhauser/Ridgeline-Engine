@@ -359,3 +359,75 @@ fn textured_pbr_matches_cpu() {
         assert!(cpu.rgb.iter().zip(&gpu.rgb).filter(|(a, b)| a != b).count() < 2304);
     }
 }
+
+#[test]
+fn graph_roundtrip_undo_and_invalid_edit() {
+    let mut a = Studio::new(Scene::default());
+    for i in 0..4 {
+        a.act(Action::GraphEdit(i));
+        let original = a.scene.clone();
+        a.act(Action::GraphEdit(4));
+        assert_ne!(a.scene, original);
+        a.act(Action::Undo);
+        assert_eq!(a.scene, original);
+        a.act(Action::GraphEdit(8));
+        assert_eq!(a.scene, original);
+        assert!(a.status.contains("Node"));
+        let decoded: Scene =
+            serde_json::from_slice(&serde_json::to_vec(&a.scene).unwrap()).unwrap();
+        assert_eq!(decoded, original);
+        decoded.validate().unwrap();
+        let dir = Path::new("target/graph-export");
+        fs::create_dir_all(dir).unwrap();
+        let root = dir.join(format!(
+            "{}-{}-{i}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        package::export(&decoded, &a.lib, &root, &std::env::current_exe().unwrap()).unwrap();
+        assert_eq!(load(root.join(PATH).to_str().unwrap()).unwrap(), original);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+#[test]
+fn family_undo_and_views() {
+    let mut s = Scene::default();
+    s.version = 2;
+    s.objects = (1..=100)
+        .map(|id| {
+            let mut o = s.objects[0].clone();
+            o.id = id;
+            o.parent = (id > 1).then_some(id - 1);
+            o
+        })
+        .collect();
+    let mut a = Studio::new(s.clone());
+    a.act(Action::Family(1));
+    assert!(a.scene.objects.iter().all(|o| o.position[0] == -8.5));
+    a.act(Action::Undo);
+    assert_eq!(a.scene, s);
+    for i in 0..6 {
+        a.act(Action::AxisView(i));
+        assert!(!a.frame.perspective);
+    }
+}
+#[test]
+fn failed_refresh_keeps_valid_library() {
+    let mut a = Studio::new(Scene::default());
+    let root = Path::new("target/retain-assets");
+    starter::seed(root).unwrap();
+    a.lib = Library::scan(root);
+    let id = a.lib.items[0].id.clone();
+    a.loading = Some(std::thread::spawn(|| Library {
+        errors: vec!["decode failed".into()],
+        ..Default::default()
+    }));
+    while a.loading.is_some() {
+        a.poll();
+        std::thread::yield_now();
+    }
+    assert!(a.lib.get(&id).is_some());
+}

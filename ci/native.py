@@ -65,3 +65,13 @@ with tempfile.TemporaryDirectory() as tmp:
         run(lab / 'Player.exe','--gpu','--smoke')
     shutil.make_archive(str(root / 'target/ci-lab'),'zip',lab)
 print('Material Lab export passed')
+
+with tempfile.TemporaryDirectory() as tmp:
+    project = Path(tmp)
+    run(exe,'--project',project,'--build-bay')
+    bay = next((project / 'Builds').glob('Player-*'))
+    run(bay / ('Player'+suffix),'--cpu','--smoke')
+    if os.name == 'nt':
+        run(bay / 'Player.exe','--gpu','--smoke')
+    shutil.make_archive(str(root / 'target/ci-bay'),'zip',bay)
+print('Meridian Bay passed')

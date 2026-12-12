@@ -2,6 +2,12 @@ use super::*;
 const CONFIG: &str = "project-data/.studio/layout.json";
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Layout {
+    #[serde(default)]
+    pub favorites: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    pub sensitivity: u8,
+    #[serde(default)]
+    pub orbit: bool,
     #[serde(default = "default_inspector")]
     pub inspector: i32,
     #[serde(default)]
@@ -25,6 +31,9 @@ fn default_inspector() -> i32 {
 impl Default for Layout {
     fn default() -> Self {
         Self {
+            favorites: Default::default(),
+            sensitivity: 0,
+            orbit: false,
             inspector: 238,
             dock: 0,
             detached: false,
@@ -137,11 +146,25 @@ impl Studio {
             ("Add cube", Add),
             ("Duplicate selection", Duplicate),
             ("Reset view", Home),
+            ("Material graph", Dock(3)),
+            ("Camera sensitivity cycle", Sensitivity),
+            ("Orbit selection toggle", Orbit),
+            ("Front view", AxisView(0)),
+            ("Back view", AxisView(1)),
+            ("Top view", AxisView(2)),
+            ("Bottom view", AxisView(3)),
+            ("Left view", AxisView(4)),
+            ("Right view", AxisView(5)),
+            ("Show favorite assets", Filter(3)),
+            ("Move hierarchy +X", Family(1)),
+            ("Move hierarchy -X", Family(-1)),
             ("Reset panel sizes", ResetPanels),
             ("Toggle projection", Perspective),
             ("Performance stats", Stats),
             ("Content browser", ToggleBrowser),
             ("Levels", Levels),
+            ("Physics playground", Playground),
+            ("Meridian Bay   Open world race", Bay),
             ("Material Lab   PBR sphere grid", Lab),
             ("Refresh assets", Refresh),
             ("Cancel asset refresh", CancelLoad),

@@ -38,6 +38,7 @@ jobs:
             target/view*.bgra
             target/ci-player.zip
             target/ci-lab.zip
+            target/ci-bay.zip
             target/materials.bgra
   hardware:
     if: github.event_name == 'schedule' && vars.RIDGELINE_GPU_RUNNERS == 'enabled'

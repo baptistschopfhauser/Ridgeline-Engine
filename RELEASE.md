@@ -1,17 +1,43 @@
-# Ridgeline Engine 0.12.0 | Windows Stable
+# Ridgeline Engine 0.16.0 | Windows Stable
 
 12 December 2026
 
 This release covers the native Windows x64 CPU editor and standalone player. Direct3D 11 is experimental. Linux, direct GPU presentation, DX12 and Vulkan are outside this Windows qualification. The cross-platform roadmap remains open.
 
+## Meridian Bay
+
+![Meridian Bay at sunset with the next gate and street map](docs/bay.png)
+
+Extract **Ridgeline-Meridian-Bay-0.16.0.zip** and start **Player.exe**. In the editor, save your work first, press **Ctrl+P**, search for **Meridian Bay**, then press **Enter** and **F5**. The template replaces the active scene. Stop Play and use Undo to return. The command-line option `--build-bay` exports a fresh copy.
+
+Explore the street grid or chase the highlighted gate. Take the first right after the second gate. Pass all 12 gates in order to record a lap. The best time lasts until you restart. Buildings stream around the car on a repeating grid. This is a solo time trial with no AI traffic.
+
+| Keys | Driving |
+| --- | --- |
+| W / S | Accelerate / brake and reverse |
+| A / D | Steer |
+| Shift / E | Boost / handbrake |
+| C | Recover with a three-second penalty |
+| Space / R | Pause / restart |
+| Esc | Leave Play |
+
+## Editor additions
+
+- Search **Ctrl+P** for aligned views, camera sensitivity, orbit or Move hierarchy. The hierarchy commands move a branch along X in one undo step.
+- Try **Physics playground** and press F5. In Game, **Drop** applies vertical gravity to root boxes. Use unrotated boxes with clear space above a support. This solver handles vertical contact with the ground, static boxes and other dropping boxes. Slopes, joint constraints and general rigid-body dynamics remain open.
+- Use Favorite in the asset preview. Search for **Show favorite assets**. Favorites follow content hashes. A failed refresh retains the last valid library in memory.
+- Open Material Lab, select a sphere and search for **Material graph**. Try a preset, change the UV scale or pattern and swap the colors. The fixed graph bakes a texture for preview and playback. WGSL exports source only. Glass and foliage are surface presets without refraction or subsurface scattering.
+
+![Material graph on a selected Material Lab sphere](docs/graph.png)
+
 ## Start
 
-Extract the complete editor ZIP into a new writable directory. Run Ridgeline-0.12.0.exe. Open Levels and choose City Run. Press F5 to play and Esc to return. Use Ctrl+S to save the scene. Build exports a standalone folder under Builds. Keep Player.exe, player.mode and project-data together.
+Extract the complete editor ZIP into a new writable directory. Run Ridgeline-0.16.0.exe. Open Levels and choose Meridian Bay. Press F5 to play and Esc to return. Use Ctrl+S to save the scene. Build exports a standalone folder under Builds. Keep Player.exe, player.mode and project-data together.
 
 To open an existing project, first make a copy. Point the editor at the folder containing project-data. Use a PowerShell command like this one.
 
 ```powershell
-.\Ridgeline-0.12.0.exe --project "D:\Games\MyProject" --cpu
+.\Ridgeline-0.16.0.exe --project "D:\Games\MyProject" --cpu
 ```
 
 F8 toggles the experimental Windows GPU path. Projects remember their renderer. The --cpu flag overrides it for one launch.

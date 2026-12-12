@@ -120,7 +120,7 @@ impl Studio {
                         if !range.contains(&x) {
                             return Err("Outside material range");
                         }
-                        self.scene.version = 2;
+                        self.scene.version = self.scene.version.max(2);
                         let m = o.surface.pbr.get_or_insert_default();
                         match i {
                             13 => m.roughness = x,
@@ -136,7 +136,7 @@ impl Studio {
                             0 => None,
                             id => Some(id),
                         };
-                        self.scene.version = 2;
+                        self.scene.version = self.scene.version.max(2);
                     }
                     10 | 11 => o.tilt[i - 10] = x.rem_euclid(360.),
                     7 | 8 => o.surface.uv[i - 7] = x as f32,
