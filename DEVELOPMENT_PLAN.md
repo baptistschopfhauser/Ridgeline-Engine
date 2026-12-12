@@ -1,12 +1,12 @@
 # Ridgeline Engine development plan
 
-**12 December 2026 | 0.9 Preview 2 | Native Rust | Windows and Linux**
+**12 December 2026 | 0.9 Preview 3 | Native Rust | Windows and Linux**
 
 **Next action (0.8.1-2)** — Check [Native checks](https://github.com/baptistschopfhauser/Ridgeline-Engine/actions/workflows/native.yml) on the same commit for Windows and Ubuntu. If there is no run, dispatch the workflow on main. Record the run URL and download both reports.
 
 [Backlog](DEVELOPMENT_BACKLOG.csv) · [Test instructions](CHECKPOINT.md) · [Recovery](BASELINE.md) · [CPU measurements](benchmarks/windows-rc1.txt)
 
-## [0.9 Preview 2](PREVIEW.md)
+## [0.9 Preview 3](PREVIEW.md)
 
 Windows now has an optional Direct3D 11 compute path. The earlier reliability gate remains open.
 
@@ -136,6 +136,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [ ] Verify indexed geometry and camera uniforms.
   - [ ] Draw the road and ground. Compare object IDs, outlines and gizmos at three render scales.
 - [ ] **0.9-4** *In progress* - Add GPU resource ownership, asynchronous staging, shader cache and hot reload. Introduce a render graph, compute pass, GPU timestamps and device recovery. [Evidence](src/viewport.rs)
+  - [x] Pack color and picking into four bytes per pixel for up to 255 draw IDs. Verify wide fallback and report readback in the profiler.
   - [x] Reuse GPU buffers and dispatch a tiled compute shader.
   - [x] Simulate repeated device loss, compare CPU pixels and picks, and bound automatic restart attempts.
   - [ ] Track GPU resource lifetimes and asynchronous uploads.

@@ -10,6 +10,7 @@ void main(uint3 gid:SV_GroupID,uint3 tid:SV_DispatchThreadID) {
     if(tid.x>=w || tid.y>=h)return;
     uint tile=gid.y*((w+15)/16)+gid.x;
     uint base=4+h+tile;
+    bool compact=data[3]!=0;
     float nearest=f(4+tid.y);
     uint color=0, id=0;
     float2 pos=float2(tid.xy)+0.5;
@@ -32,9 +33,13 @@ void main(uint3 gid:SV_GroupID,uint3 tid:SV_DispatchThreadID) {
         uint3 lit=(unpack_rgb(rgb)*unpack_rgb(data[t+19])/255*data[t+20])>>8;
         nearest=z;
         color=0xff000000|(lit.x<<16)|(lit.y<<8)|lit.z;
-        id=data[t+21];
+        id=data[t+(compact ? 22 : 21)];
     }
-    uint at=2*(tid.y*w+tid.x);
-    result[at]=color;
-    result[at+1]=id;
+    uint at=tid.y*w+tid.x;
+    if(compact){
+        result[at]=(color&0xffffff)|(id<<24);
+    }else{
+        result[2*at]=color;
+        result[2*at+1]=id;
+    }
 }

@@ -158,6 +158,13 @@ impl Frame {
             Err(reason) => self.backend_error = Some(reason),
         }
     }
+    pub fn readback_bytes(&self) -> usize {
+        #[cfg(windows)]
+        if let Some(gpu) = &self.gpu {
+            return gpu.readback_bytes();
+        }
+        0
+    }
     pub fn allocated_bytes(&self) -> usize {
         4 * (self.rgb.capacity() + self.depth.capacity() + self.ids.capacity())
     }
@@ -732,4 +739,44 @@ fn gpu_loss_retries_once_and_respects_cpu_choice() {
     draw(&mut f, (320, 180));
     assert!(!f.gpu_active());
     assert!(f.backend_error.is_none());
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn gpu_compact_and_wide_picking() {
+    let mut gpu = d3d::Gpu::new(true).unwrap();
+    for count in [255, 256, 1, 0] {
+        gpu.begin(257, 2, 0.);
+        for i in 0..count {
+            let x = i as f32;
+            let mat = Material {
+                texture: None,
+                tilt: [0.; 2],
+                uv: [1.; 2],
+                tint: None,
+                color: 0,
+                id: i as u32 * 65537,
+            };
+            gpu.triangle(
+                [
+                    [x, 0., 1., 0., 0.],
+                    [x + 1.25, 0., 1., 0., 0.],
+                    [x, 1.25, 1., 0., 0.],
+                ],
+                &mat,
+                256,
+                i..i + 1,
+                0..2,
+            );
+        }
+        let mut rgb = [123; 514];
+        let mut ids = [0; 514];
+        gpu.finish(&mut rgb, &mut ids, &[0.; 514]).unwrap();
+        assert_eq!(gpu.readback_bytes(), 514 * if count > 255 { 8 } else { 4 });
+        for i in 0..count {
+            assert_eq!(ids[i], i as u32 * 65537);
+            assert_eq!(rgb[i], 0);
+        }
+        assert!(rgb[count..].iter().all(|&x| x == 123));
+    }
 }

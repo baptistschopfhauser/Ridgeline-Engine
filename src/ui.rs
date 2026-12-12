@@ -245,7 +245,7 @@ impl Studio {
         g.block(0, 0, w, 51, PANEL);
         g.cube(16, 18, ACCENT);
         g.text(41, 17, TEXT, "RIDGELINE");
-        g.text(124, 17, DIM, "0.9 P2");
+        g.text(124, 17, DIM, "0.9 P3");
         g.block(176, 12, 1, 27, 0x353942);
         g.block(0, 49, w, 2, BASE);
         if w > 1260 {
@@ -442,7 +442,7 @@ impl Studio {
             };
             button(left + 204, top + 63, 145, &cap, FrameLimit, self.limit != 0);
             if self.perf.expanded {
-                g.block(left + 12, top + 94, 337, 111, BASE);
+                g.block(left + 12, top + 94, 337, 132, BASE);
                 let mb = self.lib.bytes as f32 / 1048576.;
                 g.text(
                     left + 22,
@@ -477,13 +477,22 @@ impl Studio {
                             / 1048576.
                     ),
                 );
+                g.text(
+                    left + 22,
+                    top + 200,
+                    DIM,
+                    &format!(
+                        "GPU readback   {:.2} MiB / frame",
+                        self.frame.readback_bytes() as f32 / 1048576.
+                    ),
+                );
             }
         }
         if let Some(reason) = &self.frame.backend_error {
-            g.soft(left + 12, top + 220, 410, 28, BASE);
+            g.soft(left + 12, top + 230, 410, 28, BASE);
             g.text(
                 left + 20,
-                top + 225,
+                top + 235,
                 0xffbc69,
                 &format!("CPU fallback   {}", short(reason, 37)),
             );

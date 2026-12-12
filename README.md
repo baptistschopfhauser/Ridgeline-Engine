@@ -2,7 +2,7 @@
 
 A native 3D game engine and scene editor written in Rust. Build a scene, fly through it, and press **F5** to play it without leaving the editor.
 
-**0.9 Preview 2** | Windows CPU and experimental Direct3D 11 | Linux CPU validation pending
+**0.9 Preview 3** | Windows CPU and experimental Direct3D 11 | Linux CPU validation pending
 
 ![Ridgeline Studio with City Run open, the rotation tool active and the asset browser below the viewport](docs/editor.png)
 

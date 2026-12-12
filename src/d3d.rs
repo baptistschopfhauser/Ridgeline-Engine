@@ -160,6 +160,9 @@ pub(super) struct Gpu {
     words: Vec<u32>,
     bins: Vec<Vec<u32>>,
     textures: HashMap<usize, u32>,
+    // Slot zero leaves the CPU ground untouched. Scene ID zero is a valid draw.
+    palette: [u32; 256],
+    slots: usize,
     cols: usize,
     links: usize,
     overflow: bool,
@@ -229,6 +232,8 @@ impl Gpu {
             words: vec![],
             bins: vec![],
             textures: HashMap::new(),
+            palette: [0; 256],
+            slots: 0,
             cols: 0,
             links: 0,
             overflow: false,
@@ -244,6 +249,7 @@ impl Gpu {
         self.words.extend([w as u32, h as u32, inv.to_bits(), 0]);
         self.words.resize(5 + h + self.bins.len(), 0);
         self.textures.clear();
+        self.slots = 0;
         self.links = 0;
         self.overflow = false;
     }
@@ -291,6 +297,13 @@ impl Gpu {
             ]
             .map(f32::to_bits),
         );
+        // Draws arrive grouped by object. Keep full IDs for a late switch to wide output.
+        if self.slots < 256 && (self.slots == 0 || self.palette[self.slots] != mat.id) {
+            self.slots += 1;
+            if self.slots < 256 {
+                self.palette[self.slots] = mat.id;
+            }
+        }
         self.words.extend([
             mat.color,
             tex[0],
@@ -299,6 +312,7 @@ impl Gpu {
             mat.texture.and(mat.tint).unwrap_or(0xffffff),
             light,
             mat.id,
+            self.slots as u32,
         ]);
         for y in ys.start / 16..ys.end.div_ceil(16) {
             for x in xs.start / 16..xs.end.div_ceil(16) {
@@ -311,6 +325,9 @@ impl Gpu {
                 self.links += 1;
             }
         }
+    }
+    pub(super) fn readback_bytes(&self) -> usize {
+        self.output.as_ref().map_or(0, |(_, stage)| stage.words * 4)
     }
     pub(super) fn removal_reason(&self) -> Option<i32> {
         #[cfg(test)]
@@ -342,7 +359,9 @@ impl Gpu {
             self.words.extend_from_slice(b);
         }
         self.words[4 + h + self.bins.len()] = self.words.len() as u32;
-        let n = w * h * 2;
+        let compact = self.slots < 256;
+        self.words[3] = u32::from(compact);
+        let n = w * h * if compact { 1 } else { 2 };
         if self
             .input
             .as_ref()
@@ -410,10 +429,19 @@ impl Gpu {
                 out.raw.0
             );
             let pairs = std::slice::from_raw_parts(stage.map(ctx, 1)?, n);
-            for ((pixel, id), pair) in rgb.iter_mut().zip(ids).zip(pairs.as_chunks::<2>().0) {
-                if pair[0] != 0 {
-                    *pixel = pair[0] & 0xffffff;
-                    *id = pair[1];
+            if compact {
+                for ((pixel, id), &packed) in rgb.iter_mut().zip(ids).zip(pairs) {
+                    if packed != 0 {
+                        *pixel = packed & 0xffffff;
+                        *id = self.palette[(packed >> 24) as usize];
+                    }
+                }
+            } else {
+                for ((pixel, id), pair) in rgb.iter_mut().zip(ids).zip(pairs.as_chunks::<2>().0) {
+                    if pair[0] != 0 {
+                        *pixel = pair[0] & 0xffffff;
+                        *id = pair[1];
+                    }
                 }
             }
             stage.unmap(ctx);
