@@ -58,6 +58,22 @@ pub fn start() -> io::Result<bool> {
         println!("{}", root.join(name).display());
         return Ok(false);
     }
+    if flag == "--simulate" {
+        let scene = load(PATH)?;
+        let mut runtime = Runtime::new(&scene);
+        for _ in 0..600 {
+            runtime.step(
+                &Input {
+                    throttle: 0.,
+                    steering: 0.,
+                },
+                0.,
+            );
+        }
+        runtime.scene().validate()?;
+        println!("{} ticks, {} pickups", runtime.steps, runtime.collected);
+        return Ok(false);
+    }
     if flag == "--import" {
         let mut errors = vec![];
         if args.peek().is_none() {

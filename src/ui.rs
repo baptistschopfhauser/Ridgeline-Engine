@@ -674,7 +674,21 @@ impl Studio {
                     Field(f),
                     self.field == Some(f),
                 );
-                g.text(r + 15, 447, DIM, "Play uses a scene copy.");
+                g.text(r + 15, 428, DIM, &format!("ID {}   Parent", o.id));
+                let parent = input::Field::Number(12);
+                button(
+                    r + 125,
+                    422,
+                    97,
+                    &Self::display(
+                        self.field,
+                        &self.text,
+                        parent,
+                        &o.parent.unwrap_or(0).to_string(),
+                    ),
+                    Field(parent),
+                    self.field == Some(parent),
+                );
                 g.text(r + 15, 472, DIM, "Pickups count on contact.");
                 g.text(r + 15, 497, DIM, "R restarts the simulation.");
             }

@@ -143,6 +143,7 @@ impl Studio {
             ("Content browser", ToggleBrowser),
             ("Levels", Levels),
             ("Refresh assets", Refresh),
+            ("Cancel asset refresh", CancelLoad),
             ("Undo", Undo),
             ("Redo", Redo),
         ]

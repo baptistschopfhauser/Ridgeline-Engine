@@ -108,6 +108,13 @@ impl Studio {
                     0..=2 => o.position[i] = x,
                     3..=5 => o.scale[i - 3] = x,
                     9 => o.rate = x,
+                    12 => {
+                        o.parent = match s.parse::<u32>().map_err(|_| "Use a parent ID or 0")? {
+                            0 => None,
+                            id => Some(id),
+                        };
+                        self.scene.version = 2;
+                    }
                     10 | 11 => o.tilt[i - 10] = x.rem_euclid(360.),
                     7 | 8 => o.surface.uv[i - 7] = x as f32,
                     _ => o.rotation = x.rem_euclid(360.),

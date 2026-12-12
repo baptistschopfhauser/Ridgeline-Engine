@@ -184,6 +184,7 @@ enum Action {
     Road,
     Perspective,
     Refresh,
+    CancelLoad,
     Relink,
     Issue,
     Use(usize),
@@ -280,6 +281,7 @@ struct Studio {
     standalone: bool,
     material: bool,
     game_tab: bool,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     loading: Option<std::thread::JoinHandle<Library>>,
 }
 impl Studio {
@@ -326,6 +328,7 @@ impl Studio {
             standalone,
             material: false,
             game_tab: false,
+            cancel: Default::default(),
             loading: None,
             scene,
             sel: 0,
@@ -377,7 +380,9 @@ impl Studio {
     fn refresh(&mut self) {
         if self.loading.is_none() {
             self.status = "Loading assets...".into();
-            self.loading = Some(std::thread::spawn(|| {
+            self.cancel = Default::default();
+            let cancel = self.cancel.clone();
+            self.loading = Some(std::thread::spawn(move || {
                 let root = Path::new(assets::ROOT);
                 if let Err(e) = fs::create_dir_all(root) {
                     return Library {
@@ -386,7 +391,8 @@ impl Studio {
                     };
                 }
                 let starter = starter::seed(root);
-                let mut lib = Library::scan(root);
+                let mut lib =
+                    Library::scan_until(root, || cancel.load(std::sync::atomic::Ordering::Relaxed));
                 if let Err(e) = starter {
                     lib.errors.push(e.to_string())
                 }
@@ -423,6 +429,10 @@ impl Studio {
         }
         if self.loading.as_ref().is_some_and(|job| job.is_finished()) {
             match self.loading.take().unwrap().join() {
+                Ok(_) if self.cancel.load(std::sync::atomic::Ordering::Relaxed) => {
+                    self.status = "Asset refresh cancelled".into();
+                    self.lib.signature = assets::signature(Path::new(assets::ROOT));
+                }
                 Ok(lib) => {
                     self.inspect = None;
                     self.lib = lib;
@@ -759,6 +769,14 @@ impl Studio {
                 }
                 return;
             }
+            CancelLoad => {
+                if self.loading.is_some() {
+                    self.cancel
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    self.status = "Cancelling load".into();
+                }
+                return;
+            }
             Refresh => {
                 self.refresh();
                 return;
@@ -945,6 +963,7 @@ impl Studio {
                             .unwrap()
                     });
                 let mut obj = Object {
+                    parent: None,
                     id,
                     name: format!("Cube {id}"),
                     position: [self.center[0], 1., self.center[2]],
@@ -1005,7 +1024,12 @@ impl Studio {
                 }
             }
             Delete if self.sel < self.scene.objects.len() => {
-                self.scene.objects.remove(self.sel);
+                let removed = self.scene.objects.remove(self.sel);
+                for o in &mut self.scene.objects {
+                    if o.parent == Some(removed.id) {
+                        o.parent = None;
+                    }
+                }
                 self.sel = self.sel.saturating_sub(1)
             }
             Edit(i, d) => {
@@ -1372,4 +1396,18 @@ fn active_frame_limits() {
         assert_eq!(a.frame_period().is_zero(), hz == 0);
         a.act(Action::FrameLimit);
     }
+}
+
+#[test]
+fn cancel_does_not_replace_assets() {
+    let mut app = Studio::new(Scene::default());
+    app.lib.bytes = 42;
+    app.loading = Some(std::thread::spawn(Library::default));
+    app.act(Action::CancelLoad);
+    while app.loading.is_some() {
+        app.poll();
+        std::thread::yield_now();
+    }
+    assert_eq!(app.lib.bytes, 42);
+    assert_eq!(std::sync::Arc::strong_count(&app.cancel), 1);
 }

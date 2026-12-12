@@ -48,6 +48,8 @@ impl Default for Surface {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Object {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u32>,
     #[serde(default)]
     pub behavior: Behavior,
     #[serde(default = "default_rate")]
@@ -90,6 +92,7 @@ impl Default for Scene {
             .into_iter()
             .enumerate()
             .map(|(i, (name, position, scale))| Object {
+                parent: None,
                 id: i as u32 + 1,
                 name: name.into(),
                 position,
@@ -125,14 +128,37 @@ impl Object {
     }
 }
 impl Scene {
+    pub fn migrate(&mut self, version: u32) -> io::Result<()> {
+        self.validate()?;
+        let old = self.version;
+        self.version = version;
+        if let Err(e) = self.validate() {
+            self.version = old;
+            return Err(e);
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> io::Result<()> {
         let mut ids = std::collections::HashSet::new();
+        if self.objects.iter().any(|o| o.parent.is_some()) {
+            if self.version < 2 {
+                return Err(io::Error::other("Parent links require schema 2"));
+            }
+            if self.objects.iter().any(|p| {
+                p.behavior == Behavior::Pickup
+                    && self.objects.iter().any(|o| o.parent == Some(p.id))
+            }) {
+                return Err(io::Error::other("Pickup cannot parent children"));
+            }
+            ridgeline_kernel::Hierarchy::build(self.objects.iter().map(|o| (o.id, o.parent)))
+                .map_err(io::Error::other)?;
+        }
         if self
             .game
             .spawn
             .iter()
             .any(|a| !a.is_finite() || a.abs() > 1e9)
-            || self.version != 1
+            || !(1..=2).contains(&self.version)
             || self.objects.len() > 2_000
             || self.objects.iter().any(|o| {
                 o.id == 0

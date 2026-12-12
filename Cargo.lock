@@ -112,10 +112,11 @@ dependencies = [
 
 [[package]]
 name = "openworld-engine"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "crc32fast",
  "flate2",
+ "ridgeline-kernel",
  "serde",
  "serde_json",
  "sha2",
@@ -139,6 +140,10 @@ checksum = "41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924"
 dependencies = [
  "proc-macro2",
 ]
+
+[[package]]
+name = "ridgeline-kernel"
+version = "0.11.0"
 
 [[package]]
 name = "serde"

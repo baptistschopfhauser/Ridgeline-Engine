@@ -110,6 +110,7 @@ pub fn demo(lib: &Library) -> Scene {
     let mut place =
         |name: &str, x: f64, z: f64, scale: [f64; 3], yaw: f64, mesh: &str, texture: &str| {
             objects.push(Object {
+                parent: None,
                 id: objects.len() as u32 + 1,
                 name: name.into(),
                 position: [x, scale[1] / 2., z],

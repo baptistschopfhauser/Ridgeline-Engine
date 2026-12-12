@@ -18,7 +18,7 @@ def run(*args, report=None):
 
 (out / 'native.log').write_text(platform.platform() + chr(10))
 run('rustc','-Vv')
-run('cargo','test','--release','--frozen','--','--include-ignored','--test-threads=1')
+run('cargo','test','--workspace','--release','--frozen','--','--include-ignored','--test-threads=1')
 (out / 'benchmark.txt').write_text(platform.platform() + chr(10))
 run('cargo','test','--release','--frozen','measure_editor','--','--ignored','--nocapture',report='benchmark.txt')
 with tempfile.TemporaryDirectory() as tmp:
@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
     player = next((project / 'Builds').glob('Player-*'))
     shutil.copytree(player / 'project-data', project / 'project-data', dirs_exist_ok=True)
     run(exe, '--project', project, '--validate')
+    run(exe, '--project', project, '--simulate')
     run(exe, '--project', project, '--smoke')
     run(player / ('Player' + suffix), '--smoke')
     if os.name == 'nt':

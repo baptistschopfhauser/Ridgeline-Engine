@@ -69,6 +69,9 @@ impl Library {
         Some(&self.items[*self.ids.get(id)?].data)
     }
     pub fn scan(root: &Path) -> Self {
+        Self::scan_until(root, || false)
+    }
+    pub fn scan_until(root: &Path, cancel: impl Fn() -> bool) -> Self {
         let mut lib = Self::default();
         let (files, signature) = inventory(root);
         lib.signature = signature;
@@ -77,6 +80,9 @@ impl Library {
         }
         let mut used = 0;
         for path in files {
+            if cancel() {
+                break;
+            }
             let name = path
                 .strip_prefix(root)
                 .unwrap_or(&path)

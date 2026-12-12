@@ -16,7 +16,27 @@ pub struct Game {
     #[serde(default)]
     pub spawn: [f64; 3], // x, z, yaw in degrees
 }
+use ridgeline_kernel::{Hierarchy, Phase, Plugin, Schedule};
+fn animate(scene: &mut Scene, time: f64) {
+    for o in &mut scene.objects {
+        match o.behavior {
+            Behavior::Static => (),
+            Behavior::Spin | Behavior::Pickup => {
+                o.rotation = (o.rotation + o.rate * STEP).rem_euclid(360.)
+            }
+            Behavior::Hover => {
+                let omega = o.rate.to_radians();
+                o.position[1] += 0.6 * ((time * omega).sin() - ((time - STEP) * omega).sin());
+            }
+        }
+    }
+}
 pub struct Runtime {
+    systems: Schedule<Scene>,
+    graph: Hierarchy,
+    local: Option<Scene>,
+    bind: Vec<([f64; 3], f64)>,
+    pub events: Vec<u32>,
     scene: Scene,
     index: super::collision::Index,
     pub car: Option<Drive>,
@@ -53,7 +73,28 @@ impl Runtime {
                 total += 1;
             }
         }
+        let mut systems = Schedule::default();
+        systems
+            .install(Plugin {
+                name: "behavior",
+                api: 1,
+                requires: &[],
+                phase: Phase::Fixed,
+                update: animate,
+            })
+            .unwrap();
+        let graph =
+            Hierarchy::build(scene.objects.iter().map(|o| (o.id, o.parent))).unwrap_or_default();
         Self {
+            local: (!graph.order.is_empty()).then(|| scene.clone()),
+            bind: scene
+                .objects
+                .iter()
+                .map(|o| (o.position, o.rotation))
+                .collect(),
+            systems,
+            graph,
+            events: vec![],
             index: super::collision::Index::new(&scene),
             scene,
             car,
@@ -97,18 +138,31 @@ impl Runtime {
     pub fn step(&mut self, controls: &Input, orbit: f64) {
         self.previous = Some(self.pose());
         self.steps += 1;
+        self.events.clear();
         let time = self.seconds();
-        for o in &mut self.scene.objects {
-            match o.behavior {
-                Behavior::Static => (),
-                Behavior::Spin | Behavior::Pickup => {
-                    o.rotation = (o.rotation + o.rate * STEP).rem_euclid(360.)
-                }
-                Behavior::Hover => {
-                    let omega = o.rate.to_radians();
-                    o.position[1] += 0.6 * ((time * omega).sin() - ((time - STEP) * omega).sin());
-                }
+        let local = self.local.as_mut().unwrap_or(&mut self.scene);
+        self.systems.run(Phase::Fixed, local, time);
+        if let Some(local) = &self.local {
+            for (dst, src) in self.scene.objects.iter_mut().zip(&local.objects) {
+                dst.position = src.position;
+                dst.rotation = src.rotation;
             }
+            for &(child, parent) in &self.graph.order {
+                let p = &self.scene.objects[parent];
+                let (base, yaw) = self.bind[parent];
+                let turn = p.rotation - yaw;
+                let (sn, cs) = turn.to_radians().sin_cos();
+                let [x, y, z] = local.objects[child].position;
+                let pos = [
+                    p.position[0] + (x - base[0]) * cs - (z - base[2]) * sn,
+                    p.position[1] + y - base[1],
+                    p.position[2] + (x - base[0]) * sn + (z - base[2]) * cs,
+                ];
+                let c = &mut self.scene.objects[child];
+                c.position = pos;
+                c.rotation += turn;
+            }
+            self.index = super::collision::Index::new(&self.scene);
         }
         let pos = if let Some(car) = &mut self.car {
             car.step_indexed(controls, &self.scene, Some(&self.index));
@@ -132,11 +186,23 @@ impl Runtime {
                 let hit = dx.hypot(dz) <= 1. + o.scale[0].max(o.scale[2]) * 0.5
                     && (pos[1] - o.position[1]).abs() <= 1.5 + o.scale[1] * 0.5;
                 if hit {
+                    self.events.push(o.id);
                     self.collected += 1
                 }
                 !hit
             });
             if old != self.collected {
+                if let Some(local) = &mut self.local {
+                    let mut i = 0;
+                    self.bind.retain(|_| {
+                        let keep = !self.events.contains(&local.objects[i].id);
+                        i += 1;
+                        keep
+                    });
+                    local.objects.retain(|o| !self.events.contains(&o.id));
+                    self.graph = Hierarchy::build(local.objects.iter().map(|o| (o.id, o.parent)))
+                        .unwrap_or_default();
+                }
                 self.index = super::collision::Index::new(&self.scene)
             }
             if self.collected == self.total {
@@ -225,4 +291,33 @@ fn interpolated_motion_wraps_and_pauses() {
     assert!(a.sin().abs() < 1e-8);
     rt.toggle_pause();
     assert_eq!(rt.display_pose(0.), rt.pose());
+}
+
+#[test]
+fn hierarchy_migration_and_repeated_play() {
+    let mut scene = Scene::default();
+    let original = scene.clone();
+    scene.migrate(2).unwrap();
+    scene.migrate(1).unwrap();
+    assert_eq!(scene, original);
+    scene.migrate(2).unwrap();
+    scene.objects[0].behavior = Behavior::Spin;
+    scene.objects[1].parent = Some(scene.objects[0].id);
+    assert!(scene.migrate(1).is_err());
+    assert_eq!(scene.version, 2);
+    for _ in 0..100 {
+        let mut r = Runtime::new(&scene);
+        for _ in 0..60 {
+            r.step(
+                &Input {
+                    throttle: 0.,
+                    steering: 0.,
+                },
+                0.,
+            );
+        }
+        assert_eq!(r.scene.objects[1].rotation, 90.);
+        assert!((r.scene.objects[1].position[0] + 4.).abs() < 1e-8);
+        assert_eq!(r.graph.entities.len(), 3);
+    }
 }
