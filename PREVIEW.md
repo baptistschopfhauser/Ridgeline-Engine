@@ -1,8 +1,14 @@
-# Ridgeline 0.9 Preview 1
+# Ridgeline 0.9 Preview 2
 
-Windows build 0.9.0-alpha.1, 12 December 2026. Extract the Windows archive into a new writable directory and run Ridgeline-0.9-preview1.exe. The archive opts into D3D11. New projects otherwise start on CPU. Use F8 to switch, F5 to play and Esc to return. To recover, run the executable with --cpu. For an existing project, use --project "path" before --gpu or --cpu.
+Windows build 0.9.0-alpha.2, 12 December 2026. Extract the Windows archive into a new writable directory and run Ridgeline-0.9-preview2.exe. The archive opts into D3D11. New projects otherwise start on CPU. Use F8 to switch, F5 to play and Esc to return. To recover, run the executable with --cpu. For an existing project, use --project "path" before --gpu or --cpu.
 
-## Windows measurements
+## Recovery in Preview 2
+
+If Direct3D reports a removed device, the engine redraws that frame on CPU, including selection IDs. It tries a fresh device once at the next nonempty frame. A second loss or a failed restart leaves CPU rendering active. Press F8 to try again. A missing adapter or excessive workload goes directly to CPU.
+
+Tests inject startup failure and repeated removal using a Windows software D3D device (WARP). They compare CPU pixels and selection IDs, skip zero-sized frames and verify cancellation. Physical driver resets still need validation.
+
+## Windows measurements from Preview 1
 
 One local 1280 x 720 run, 18 timed frames per case. Times include readback and exclude window presentation. They cannot predict displayed FPS.
 

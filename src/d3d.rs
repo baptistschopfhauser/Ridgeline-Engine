@@ -150,6 +150,8 @@ impl Buffer {
     }
 }
 pub(super) struct Gpu {
+    #[cfg(test)]
+    pub(super) simulate_loss: bool,
     dev: Com,
     ctx: Com,
     shader: Com,
@@ -217,6 +219,8 @@ impl Gpu {
             ))?;
         }
         Ok(Self {
+            #[cfg(test)]
+            simulate_loss: false,
             dev,
             ctx,
             shader,
@@ -308,7 +312,20 @@ impl Gpu {
             }
         }
     }
+    pub(super) fn removal_reason(&self) -> Option<i32> {
+        #[cfg(test)]
+        if self.simulate_loss {
+            return Some(0x887a0005u32 as i32);
+        }
+        // ID3D11Device::GetDeviceRemovedReason, Windows SDK d3d11.h.
+        let hr = unsafe { call!(self.dev, 39, unsafe extern "system" fn(Ptr) -> i32) };
+        (hr < 0).then_some(hr)
+    }
     pub(super) fn finish(&mut self, rgb: &mut [u32], ids: &mut [u32], depth: &[f32]) -> Result<()> {
+        #[cfg(test)]
+        if self.simulate_loss {
+            return Err("Simulated removal".into());
+        }
         let w = self.words[0] as usize;
         let h = self.words[1] as usize;
         if self.overflow || w == 0 || h == 0 || w * h > 12_000_000 {

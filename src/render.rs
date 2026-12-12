@@ -33,6 +33,12 @@ f 5/1 8/2 4/3 1/4",
 pub struct Frame {
     #[cfg(windows)]
     gpu: Option<d3d::Gpu>,
+    #[cfg(windows)]
+    retry_pending: bool,
+    #[cfg(windows)]
+    retry_used: bool,
+    #[cfg(all(test, windows))]
+    test_factory: Option<fn() -> Result<d3d::Gpu, String>>,
     pub backend_error: Option<String>,
     pub perspective: bool,
     pub drive_pose: Option<([f64; 3], f64)>,
@@ -127,21 +133,29 @@ impl Frame {
         self.backend_error = None;
         #[cfg(windows)]
         {
-            self.gpu = if enable {
-                match d3d::Gpu::new(false) {
-                    Ok(g) => Some(g),
-                    Err(e) => {
-                        self.backend_error = Some(e);
-                        None
-                    }
-                }
-            } else {
-                None
-            };
+            self.retry_pending = false;
+            self.retry_used = false;
+            self.gpu = None;
+            if enable {
+                self.start_device();
+            }
         }
         #[cfg(not(windows))]
         if enable {
             self.backend_error = Some("D3D11 preview requires Windows".into());
+        }
+    }
+    #[cfg(windows)]
+    fn start_device(&mut self) {
+        let create = || d3d::Gpu::new(false);
+        #[cfg(test)]
+        let create = self.test_factory.unwrap_or(create);
+        match create() {
+            Ok(device) => {
+                self.gpu = Some(device);
+                self.backend_error = None;
+            }
+            Err(reason) => self.backend_error = Some(reason),
         }
     }
     pub fn allocated_bytes(&self) -> usize {
@@ -359,6 +373,14 @@ impl Frame {
     ) {
         let (w, h) = dim;
         self.reset(w, h);
+        if w == 0 || h == 0 {
+            return;
+        }
+        #[cfg(windows)]
+        if std::mem::take(&mut self.retry_pending) {
+            self.retry_used = true;
+            self.start_device();
+        }
         self.selection = sel.map_or(0, |i| i as u32 + 1);
         self.bounds = [w, h, 0, 0];
         let (origin, angle, k) = view;
@@ -455,9 +477,15 @@ impl Frame {
         if let Some(gpu) = &mut self.gpu
             && let Err(reason) = gpu.finish(&mut self.rgb, &mut self.ids, &self.depth)
         {
+            let removed = gpu.removal_reason();
             self.gpu = None;
-            self.backend_error = Some(reason);
+            self.backend_error = Some(match removed {
+                Some(hr) => format!("Device lost 0x{hr:08x}"),
+                None => reason,
+            });
+            // Finish this frame on CPU before scheduling a single retry.
             self.scene(dim, scene, lib, view, sel, drive);
+            self.retry_pending = removed.is_some() && !self.retry_used;
             return;
         }
         if let Some(i) = sel.filter(|_| drive.is_none()) {
@@ -637,4 +665,71 @@ fn gpu_budget_falls_back() {
     let mut cpu = Frame::editor();
     cpu.scene((128, 128), &s, &Library::default(), view, None, None);
     assert_eq!(f.rgb, cpu.rgb);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn gpu_start_failure_preserves_cpu_frame() {
+    let mut f = Frame::editor();
+    f.test_factory = Some(|| Err("No adapter".into()));
+    f.set_gpu(true);
+    let s = Scene::default();
+    let mut cpu = Frame::editor();
+    for frame in [&mut f, &mut cpu] {
+        frame.scene(
+            (320, 180),
+            &s,
+            &Library::default(),
+            (s.objects[0].position, 0.5, 12.),
+            Some(0),
+            None,
+        );
+    }
+    assert_eq!(f.backend_error.as_deref(), Some("No adapter"));
+    assert_eq!(f.rgb, cpu.rgb);
+    assert_eq!(f.ids, cpu.ids);
+    assert!(!f.retry_pending);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn gpu_loss_retries_once_and_respects_cpu_choice() {
+    let mut f = Frame::editor();
+    f.test_factory = Some(|| d3d::Gpu::new(true));
+    let s = Scene::default();
+    let draw = |f: &mut Frame, dim| {
+        f.scene(
+            dim,
+            &s,
+            &Library::default(),
+            (s.objects[0].position, 0.5, 12.),
+            Some(0),
+            None,
+        )
+    };
+    let mut cpu = Frame::editor();
+    draw(&mut cpu, (320, 180));
+    f.set_gpu(true);
+    for attempt in 0..2 {
+        draw(&mut f, (321, 181));
+        assert_eq!(f.ids[90 * 321 + 160], 1);
+        assert!(f.backend_error.is_none());
+        f.gpu.as_mut().unwrap().simulate_loss = true;
+        draw(&mut f, (320, 180));
+        assert_eq!(f.rgb, cpu.rgb);
+        assert_eq!(f.ids, cpu.ids);
+        assert!(!f.gpu_active());
+        draw(&mut f, (0, 0));
+        assert_eq!(f.retry_pending, attempt == 0);
+    }
+    draw(&mut f, (320, 180));
+    assert!(!f.gpu_active());
+    f.set_gpu(true);
+    f.gpu.as_mut().unwrap().simulate_loss = true;
+    draw(&mut f, (320, 180));
+    assert!(f.retry_pending);
+    f.set_gpu(false);
+    draw(&mut f, (320, 180));
+    assert!(!f.gpu_active());
+    assert!(f.backend_error.is_none());
 }

@@ -1,12 +1,12 @@
 # Ridgeline Engine development plan
 
-**12 December 2026 | 0.9 Preview 1 | Native Rust | Windows and Linux**
+**12 December 2026 | 0.9 Preview 2 | Native Rust | Windows and Linux**
 
 **Next action (0.8.1-2)** — Check [Native checks](https://github.com/baptistschopfhauser/Ridgeline-Engine/actions/workflows/native.yml) on the same commit for Windows and Ubuntu. If there is no run, dispatch the workflow on main. Record the run URL and download both reports.
 
 [Backlog](DEVELOPMENT_BACKLOG.csv) · [Test instructions](CHECKPOINT.md) · [Recovery](BASELINE.md) · [CPU measurements](benchmarks/windows-rc1.txt)
 
-## [0.9 Preview 1](PREVIEW.md)
+## [0.9 Preview 2](PREVIEW.md)
 
 Windows now has an optional Direct3D 11 compute path. The earlier reliability gate remains open.
 
@@ -126,7 +126,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [x] Test scaled picking after resize and report elapsed time and buffer allocation.
   - [ ] Remove direct CPU pixel dependencies from UI presentation.
   - [x] Switch via F8 and test CPU recovery on workload overflow.
-  - [ ] Force and verify fallback after GPU initialization failure.
+  - [x] Force and verify fallback after GPU initialization failure.
 - [ ] **0.9-2** *Blocked* — Prototype wgpu and WGSL on native windows. Prove DirectX 12 on Windows and Vulkan on Linux. Test winit before replacing platform event loops. [Evidence](Cargo.toml)
   - [ ] Resolve wgpu and winit in a connected checkout with locked dependencies.
   - [ ] Create a WGSL test surface on Windows DX12 and Linux Vulkan.
@@ -137,6 +137,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [ ] Draw the road and ground. Compare object IDs, outlines and gizmos at three render scales.
 - [ ] **0.9-4** *In progress* - Add GPU resource ownership, asynchronous staging, shader cache and hot reload. Introduce a render graph, compute pass, GPU timestamps and device recovery. [Evidence](src/viewport.rs)
   - [x] Reuse GPU buffers and dispatch a tiled compute shader.
+  - [x] Simulate repeated device loss, compare CPU pixels and picks, and bound automatic restart attempts.
   - [ ] Track GPU resource lifetimes and asynchronous uploads.
   - [ ] Test shader caching, hot reload, GPU timing and recovery after device loss.
 
