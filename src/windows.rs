@@ -526,6 +526,16 @@ fn editor_snapshot() {
         app.act(Action::SceneTab(false));
         app.act(Action::Dock(0));
         assert_eq!(app.scene.objects.len(), 260);
+        app.act(Action::Lab);
+        app.draw(Canvas(dc), w, h);
+        GdiFlush();
+        fs::write(
+            "target/materials.bgra",
+            std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
+        )
+        .unwrap();
+        app.material = false;
+        app.act(Action::Home);
         if app.frame.gpu_active() {
             app.act(Action::RendererSwitch);
         }

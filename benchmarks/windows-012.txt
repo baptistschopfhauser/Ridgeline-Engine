@@ -1,0 +1,3 @@
+960x540 median of 12 frames after three warmups. GPU Dispatch only, host includes readback.
+Material Lab: GPU 0.688 ms (12 samples), host 9.706 ms, CPU 11.225 ms
+City Run: GPU 0.090 ms (12 samples), host 2.141 ms, CPU 8.922 ms

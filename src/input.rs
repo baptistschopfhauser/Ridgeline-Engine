@@ -108,6 +108,29 @@ impl Studio {
                     0..=2 => o.position[i] = x,
                     3..=5 => o.scale[i - 3] = x,
                     9 => o.rate = x,
+                    13..=18 => {
+                        let x = x as f32;
+                        let range = match i {
+                            13 => 0.04..=1.,
+                            14 | 15 => 0.0..=1.,
+                            16 => 0.0..=64.,
+                            17 => 0.0..=10000.,
+                            _ => -8.0..=8.,
+                        };
+                        if !range.contains(&x) {
+                            return Err("Outside material range");
+                        }
+                        self.scene.version = 2;
+                        let m = o.surface.pbr.get_or_insert_default();
+                        match i {
+                            13 => m.roughness = x,
+                            14 => m.metallic = x,
+                            15 => m.ao = x,
+                            16 => m.emission = x,
+                            17 => m.power = x,
+                            _ => self.scene.game.exposure = x,
+                        }
+                    }
                     12 => {
                         o.parent = match s.parse::<u32>().map_err(|_| "Use a parent ID or 0")? {
                             0 => None,

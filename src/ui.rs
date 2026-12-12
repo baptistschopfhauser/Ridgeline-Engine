@@ -251,7 +251,7 @@ impl Studio {
         g.block(0, 0, w, 51, PANEL);
         g.cube(16, 18, ACCENT);
         g.text(41, 17, TEXT, "RIDGELINE");
-        g.text(124, 17, DIM, "0.10");
+        g.text(124, 17, DIM, "0.12");
         g.block(176, 12, 1, 27, 0x353942);
         g.block(0, 49, w, 2, BASE);
         if !play && w >= 1200 {
@@ -521,7 +521,10 @@ impl Studio {
                     top + 200,
                     DIM,
                     &format!(
-                        "GPU readback   {:.2} MiB / frame",
+                        "GPU {}    Readback {:.2} MiB",
+                        self.frame
+                            .dispatch_ms()
+                            .map_or_else(|| "--".to_string(), |ms| format!("{ms:.3} ms")),
                         self.frame.readback_bytes() as f32 / 1048576.
                     ),
                 );
@@ -703,7 +706,80 @@ impl Studio {
                 self.field == Some(name),
             );
             g.block(r + 14, 122, 208, 1, TILE);
-            if self.material {
+            if self.material && self.lighting_page {
+                let m = o.surface.pbr.unwrap_or_default();
+                button(r + 14, 130, 101, "Base color", LightingPage, false);
+                button(
+                    r + 121,
+                    130,
+                    101,
+                    if o.surface.pbr.is_some() {
+                        "PBR   On"
+                    } else {
+                        "PBR   Off"
+                    },
+                    FinishToggle,
+                    o.surface.pbr.is_some(),
+                );
+                for (i, (name, v)) in [
+                    ("Roughness", m.roughness),
+                    ("Metallic", m.metallic),
+                    ("Ambient AO", m.ao),
+                    ("Emission", m.emission),
+                    ("Light power", m.power),
+                    ("Scene EV", self.scene.game.exposure),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let field = input::Field::Number(13 + i);
+                    let y = 166 + i as i32 * 34;
+                    g.text(r + 15, y + 5, DIM, name);
+                    button(
+                        r + 120,
+                        y,
+                        102,
+                        &Self::display(self.field, &self.text, field, &format!("{v:.2}")),
+                        Field(field),
+                        self.field == Some(field),
+                    );
+                }
+                button(
+                    r + 14,
+                    374,
+                    208,
+                    &format!("Light    /    {:?}", m.light),
+                    CycleLamp,
+                    m.light != openworld_engine::lighting::Kind::Off,
+                );
+                button(
+                    r + 14,
+                    408,
+                    101,
+                    if m.sphere { "Sphere" } else { "Mesh" },
+                    Sphere,
+                    m.sphere,
+                );
+                button(
+                    r + 121,
+                    408,
+                    101,
+                    if m.clamp { "Clamp" } else { "Repeat" },
+                    Address,
+                    m.clamp,
+                );
+                button(
+                    r + 14,
+                    442,
+                    101,
+                    if m.opaque { "Opaque" } else { "Mask" },
+                    Alpha,
+                    m.opaque,
+                );
+                button(r + 121, 442, 101, "Reset", ResetMaterial, false);
+                g.text(r + 15, 487, DIM, "Roughness 0.04 - 1");
+                g.text(r + 15, 511, DIM, "Exposure -8 to +8 EV");
+            } else if self.material {
                 let tex = o
                     .texture
                     .as_ref()
@@ -755,7 +831,14 @@ impl Studio {
                     )
                 }
                 button(r + 14, 400, 208, "Reset material", ResetMaterial, false);
-                g.text(r + 15, 451, DIM, "PHYSICS");
+                button(
+                    r + 14,
+                    438,
+                    208,
+                    "PBR   /   Lighting",
+                    LightingPage,
+                    o.surface.pbr.is_some(),
+                );
                 button(
                     r + 14,
                     481,
@@ -842,6 +925,7 @@ impl Studio {
             if h > 640 {
                 g.text(r + 15, 550, DIM, "GEOMETRY");
                 let info = match &o.asset {
+                    _ if o.surface.pbr.is_some_and(|p| p.sphere) => "Sphere  /  1,216 tris".into(),
                     None => "Cube  /  12 tris".into(),
                     Some(id) => match self.lib.get(id) {
                         Some(Data::Model(m)) => format!("Mesh  /  {} tris", m.tris.len()),
@@ -920,6 +1004,9 @@ impl Studio {
                 self.field == Some(f),
             );
             button(498, y + 8, 85, "City Run", District, false);
+            if r > 820 {
+                button(591, y + 8, 118, "Material Lab", Lab, false);
+            }
             let slots = (((r - 20) / 210).max(1) * 3) as usize;
             let pages = self.levels.paths.len().div_ceil(slots).max(1);
             self.levels.page = self.levels.page.min(pages - 1);

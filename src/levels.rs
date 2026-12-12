@@ -225,3 +225,57 @@ pub fn district(lib: &Library) -> Scene {
     }
     scene
 }
+
+pub fn lab() -> Scene {
+    use openworld_engine::lighting::{Finish, Kind};
+    let mut s = Scene::default();
+    let template = s.objects.remove(0);
+    s.objects.clear();
+    s.version = 2;
+    s.game.free_camera = true;
+    s.game.spawn = [0., -4., 0.];
+    let mut add = |name: String, pos, scale, color, m| {
+        let mut o = template.clone();
+        o.id = s.objects.len() as u32 + 1;
+        o.name = name;
+        o.position = pos;
+        o.scale = scale;
+        o.surface.tint = Some(color);
+        o.surface.pbr = Some(m);
+        s.objects.push(o);
+    };
+    for row in 0..4 {
+        for col in 0..7 {
+            let t = col as f32 / 6.;
+            let metallic = row as f32 / 3.;
+            add(
+                format!("Sample {} / {}", row + 1, col + 1),
+                [(col as f64 - 3.) * 2.35, 1., -20.5 + row as f64 * 3.],
+                [2.; 3],
+                0xe39645,
+                Finish {
+                    sphere: true,
+                    roughness: 0.08 + 0.9 * t,
+                    metallic,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    for (x, color, name) in [(-7., 0xffb373, "Warm key"), (7., 0x80ccff, "Cool rim")] {
+        add(
+            name.into(),
+            [x, 4., -16.],
+            [0.44; 3],
+            color,
+            Finish {
+                light: Kind::Point,
+                power: 130.,
+                emission: 5.,
+                sphere: true,
+                ..Default::default()
+            },
+        );
+    }
+    s
+}

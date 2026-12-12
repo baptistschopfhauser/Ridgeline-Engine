@@ -1,4 +1,4 @@
-# Ridgeline Engine 0.10.0 | Windows Stable
+# Ridgeline Engine 0.12.0 | Windows Stable
 
 12 December 2026
 
@@ -6,15 +6,31 @@ This release covers the native Windows x64 CPU editor and standalone player. Dir
 
 ## Start
 
-Extract the complete editor ZIP into a new writable directory. Run Ridgeline-0.10.0.exe. Open Levels and choose City Run. Press F5 to play and Esc to return. Use Ctrl+S to save the scene. Build exports a standalone folder under Builds. Keep Player.exe, player.mode and project-data together.
+Extract the complete editor ZIP into a new writable directory. Run Ridgeline-0.12.0.exe. Open Levels and choose City Run. Press F5 to play and Esc to return. Use Ctrl+S to save the scene. Build exports a standalone folder under Builds. Keep Player.exe, player.mode and project-data together.
 
 To open an existing project, first make a copy. Point the editor at the folder containing project-data. Use a PowerShell command like this one.
 
 ```powershell
-.\Ridgeline-0.10.0.exe --project "D:\Games\MyProject" --cpu
+.\Ridgeline-0.12.0.exe --project "D:\Games\MyProject" --cpu
 ```
 
 F8 toggles the experimental Windows GPU path. Projects remember their renderer. The --cpu flag overrides it for one launch.
+
+## 0.12 materials and lights
+
+Save before loading Levels > Material Lab or using Ctrl+P > Material Lab. Switch to B first to leave A untouched. Build exports the active scene. The standalone Material Lab ZIP starts directly in Play. Its camera uses WASD and Q/E. To inspect the sample in the editor, open it from Levels.
+
+Use Material > PBR / Lighting to enable GGX shading on an existing object. Roughness takes 0.04 to 1, metallic and ambient occlusion 0 to 1, emission 0 to 64 and scene exposure -8 to +8 EV. Base color controls the tint of a light as well as the object. Cycle the Light button between Off, Point, Spot, Area and Sun. Power is 0 to 10000. Use pitch and yaw to steer spot and sun lights. At most 16 explicit lights are allowed. Area lights use four samples. The built-in key light and analytic sky remain enabled.
+
+The renderer uses metre units, sRGB inputs, linear floating-point lighting and Reinhard tone mapping into an 8-bit viewport. Lighting terms are computed per triangle. PBR objects support texture repeat or clamp, mask or opaque alpha, emission, analytic sphere normals and approximate ground contact shadows. Unmodified legacy materials keep the old shading path. PBR applies to the selected objects, not the editor grid.
+
+The Windows CPU scope excludes tangent-space normal maps, true HDR display output, environment maps and probes, cascaded shadows, screen-space AO, Forward+ and deferred rendering. The profiler measures GPU Dispatch separately from end-to-end rendering and displays no GPU time if timestamps are unavailable. See benchmarks/windows-012.txt for local measurements. They exclude window presentation.
+
+## 0.11 runtime and compatibility
+
+Game > Parent accepts another object's numeric ID or 0 to detach. In Play a child follows parent translation and yaw relative to the authored world poses. Editing keeps world coordinates. Parent scale and pitch are not inherited. Cycles, missing parents and pickup parents are rejected. The static Rust kernel checks plugin versions and dependencies before calling systems. A full ECS, external reloadable plugins and a player-only binary are still planned.
+
+Existing schema 1 files remain readable. Parenting or enabling new lighting writes schema 2. Keep a project copy for use with older editors. The Rust migration API refuses a downgrade that would lose features. The command --simulate validates the main scene and steps the runtime 600 times without creating a window. Ctrl+P > Cancel asset refresh discards a pending scan between files.
 
 ## Workspace
 

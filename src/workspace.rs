@@ -142,6 +142,7 @@ impl Studio {
             ("Performance stats", Stats),
             ("Content browser", ToggleBrowser),
             ("Levels", Levels),
+            ("Material Lab   PBR sphere grid", Lab),
             ("Refresh assets", Refresh),
             ("Cancel asset refresh", CancelLoad),
             ("Undo", Undo),

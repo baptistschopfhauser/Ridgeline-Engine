@@ -181,6 +181,13 @@ enum Action {
     Advance,
     ToggleCollision,
     ResetMaterial,
+    LightingPage,
+    Lab,
+    FinishToggle,
+    CycleLamp,
+    Sphere,
+    Address,
+    Alpha,
     Road,
     Perspective,
     Refresh,
@@ -279,6 +286,7 @@ struct Studio {
     command_row: usize,
     messages: std::collections::VecDeque<String>,
     standalone: bool,
+    lighting_page: bool,
     material: bool,
     game_tab: bool,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -326,6 +334,7 @@ impl Studio {
             command_row: 0,
             messages: Default::default(),
             standalone,
+            lighting_page: false,
             material: false,
             game_tab: false,
             cancel: Default::default(),
@@ -688,7 +697,25 @@ impl Studio {
                 self.game_tab = true;
                 return;
             }
+            LightingPage => {
+                self.lighting_page = !self.lighting_page;
+                return;
+            }
+            Lab => {
+                self.replace_scene(levels::lab(), "Material Lab   /   Undo to return".into());
+                self.center = [0., 1.4, -16.];
+                self.angle = 0.;
+                self.zoom = 29.;
+                self.fly.pitch = 0.78;
+                self.material = true;
+                self.game_tab = false;
+                self.lighting_page = true;
+                self.sel = 9;
+                self.catalog.resolve(&self.lib, &self.scene);
+                return;
+            }
             MaterialTab(show) => {
+                self.lighting_page = false;
                 self.game_tab = false;
                 self.material = show;
                 return;
@@ -936,8 +963,26 @@ impl Studio {
                     o.surface.collision = !o.surface.collision
                 }
             }
+            FinishToggle | CycleLamp | Sphere | Address | Alpha => {
+                if let Some(o) = self.scene.objects.get_mut(self.sel) {
+                    self.scene.version = 2;
+                    if matches!(a, FinishToggle) && o.surface.pbr.is_some() {
+                        o.surface.pbr = None;
+                    } else {
+                        let m = o.surface.pbr.get_or_insert_default();
+                        match a {
+                            CycleLamp => m.light = m.light.next(),
+                            Sphere => m.sphere = !m.sphere,
+                            Address => m.clamp = !m.clamp,
+                            Alpha => m.opaque = !m.opaque,
+                            _ => (),
+                        }
+                    }
+                }
+            }
             ResetMaterial => {
                 if let Some(o) = self.scene.objects.get_mut(self.sel) {
+                    o.surface.pbr = None;
                     o.surface.tint = None;
                     o.surface.uv = [1.; 2];
                     o.texture = None
@@ -1044,10 +1089,9 @@ impl Studio {
             }
             _ => return,
         }
-        if self.scene.validate().is_err() {
+        if let Err(e) = self.scene.validate() {
             self.scene = old;
-            self.sel = 0;
-            self.status = "Szenengrenze erreicht".into();
+            self.status = e.to_string();
             return;
         }
         if old == self.scene {

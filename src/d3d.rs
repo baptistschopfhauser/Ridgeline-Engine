@@ -149,7 +149,100 @@ impl Buffer {
         }
     }
 }
+// Timestamp queries bracket Dispatch only. Resolve after the existing staging
+// readback. Drivers without timestamps retain normal rendering.
+struct Timer {
+    interval: Com,
+    start: Com,
+    end: Com,
+}
+impl Timer {
+    fn new(dev: &Com) -> Result<Self> {
+        let query = |kind: u32| -> Result<Com> {
+            let mut q = Com::default();
+            let desc = [kind, 0];
+            unsafe {
+                check(call!(
+                    dev,
+                    24,
+                    unsafe extern "system" fn(Ptr, *const u32, *mut Ptr) -> i32,
+                    desc.as_ptr(),
+                    &mut q.0
+                ))?;
+            }
+            Ok(q)
+        };
+        Ok(Self {
+            interval: query(3)?,
+            start: query(2)?,
+            end: query(2)?,
+        })
+    }
+    fn begin(&self, ctx: &Com) {
+        unsafe {
+            call!(
+                ctx,
+                27,
+                unsafe extern "system" fn(Ptr, Ptr),
+                self.interval.0
+            );
+            call!(ctx, 28, unsafe extern "system" fn(Ptr, Ptr), self.start.0);
+        }
+    }
+    fn finish(&self, ctx: &Com) {
+        unsafe {
+            call!(ctx, 28, unsafe extern "system" fn(Ptr, Ptr), self.end.0);
+            call!(
+                ctx,
+                28,
+                unsafe extern "system" fn(Ptr, Ptr),
+                self.interval.0
+            );
+        }
+    }
+    fn resolve(&self, ctx: &Com) -> Option<f64> {
+        #[repr(C)]
+        #[derive(Default)]
+        struct Interval {
+            frequency: u64,
+            disjoint: i32,
+        }
+        let mut interval = Interval::default();
+        let (mut begin, mut end) = (0u64, 0u64);
+        // GetData returns S_FALSE when results have not landed yet. Never spin.
+        unsafe {
+            for (q, ptr, size) in [
+                (
+                    &self.interval,
+                    std::ptr::from_mut(&mut interval).cast::<c_void>(),
+                    std::mem::size_of::<Interval>() as u32,
+                ),
+                (&self.start, std::ptr::from_mut(&mut begin).cast(), 8),
+                (&self.end, std::ptr::from_mut(&mut end).cast(), 8),
+            ] {
+                if call!(
+                    ctx,
+                    29,
+                    unsafe extern "system" fn(Ptr, Ptr, Ptr, u32, u32) -> i32,
+                    q.0,
+                    ptr,
+                    size,
+                    1
+                ) != 0
+                {
+                    return None;
+                }
+            }
+        }
+        if interval.frequency == 0 || interval.disjoint != 0 {
+            return None;
+        }
+        Some(end.checked_sub(begin)? as f64 * 1000. / interval.frequency as f64)
+    }
+}
 pub(super) struct Gpu {
+    timer: Option<Timer>,
+    pub(super) dispatch_ms: Option<f64>,
     #[cfg(test)]
     pub(super) simulate_loss: bool,
     dev: Com,
@@ -224,6 +317,8 @@ impl Gpu {
         Ok(Self {
             #[cfg(test)]
             simulate_loss: false,
+            timer: Timer::new(&dev).ok(),
+            dispatch_ms: None,
             dev,
             ctx,
             shader,
@@ -313,7 +408,12 @@ impl Gpu {
             light,
             mat.id,
             self.slots as u32,
+            mat.terms.flags,
         ]);
+        if mat.terms.flags != 0 {
+            self.words.extend(mat.terms.mul.map(f32::to_bits));
+            self.words.extend(mat.terms.add.map(f32::to_bits));
+        }
         for y in ys.start / 16..ys.end.div_ceil(16) {
             for x in xs.start / 16..xs.end.div_ceil(16) {
                 let bin = &mut self.bins[y * self.cols + x];
@@ -412,6 +512,9 @@ impl Gpu {
                 null_mut(),
                 0
             );
+            if let Some(t) = &self.timer {
+                t.begin(ctx);
+            }
             call!(
                 ctx,
                 41,
@@ -420,6 +523,9 @@ impl Gpu {
                 h.div_ceil(16) as u32,
                 1
             );
+            if let Some(t) = &self.timer {
+                t.finish(ctx);
+            }
             call!(ctx, 110, unsafe extern "system" fn(Ptr));
             call!(
                 ctx,
@@ -445,6 +551,7 @@ impl Gpu {
                 }
             }
             stage.unmap(ctx);
+            self.dispatch_ms = self.timer.as_ref().and_then(|t| t.resolve(ctx));
         }
         Ok(())
     }

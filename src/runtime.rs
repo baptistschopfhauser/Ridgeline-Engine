@@ -12,6 +12,8 @@ pub enum Behavior {
 #[derive(Clone, Copy, Debug, PartialEq, Default, Deserialize, Serialize)]
 pub struct Game {
     #[serde(default)]
+    pub exposure: f32,
+    #[serde(default)]
     pub free_camera: bool,
     #[serde(default)]
     pub spawn: [f64; 3], // x, z, yaw in degrees

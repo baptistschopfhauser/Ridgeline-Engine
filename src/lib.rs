@@ -15,6 +15,7 @@ pub mod assets;
 mod collision;
 mod glb;
 mod jpeg;
+pub mod lighting;
 pub mod racing;
 pub mod render;
 pub mod runtime;
@@ -33,6 +34,8 @@ pub const EARTH_TEST_OFFSET: f64 = 6_378_137.0;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Surface {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pbr: Option<lighting::Finish>,
     pub tint: Option<u32>,
     pub uv: [f32; 2],
     pub collision: bool,
@@ -40,6 +43,7 @@ pub struct Surface {
 impl Default for Surface {
     fn default() -> Self {
         Self {
+            pbr: None,
             tint: None,
             uv: [1.; 2],
             collision: true,
@@ -140,6 +144,25 @@ impl Scene {
     }
     pub fn validate(&self) -> io::Result<()> {
         let mut ids = std::collections::HashSet::new();
+        if !(-8.0..=8.0).contains(&self.game.exposure)
+            || (self.version == 1
+                && (self.game.exposure != 0.
+                    || self.objects.iter().any(|o| o.surface.pbr.is_some())))
+            || self
+                .objects
+                .iter()
+                .filter(|o| {
+                    o.surface
+                        .pbr
+                        .is_some_and(|p| p.light != lighting::Kind::Off)
+                })
+                .count()
+                > 16
+        {
+            return Err(io::Error::other(
+                "Invalid exposure, schema or more than 16 lights",
+            ));
+        }
         if self.objects.iter().any(|o| o.parent.is_some()) {
             if self.version < 2 {
                 return Err(io::Error::other("Parent links require schema 2"));
@@ -166,6 +189,7 @@ impl Scene {
                     || o.name.len() > 200
                     || !o.rate.is_finite()
                     || o.rate.abs() > 3600.
+                    || o.surface.pbr.is_some_and(|p| !p.valid())
                     || o.surface.tint.is_some_and(|c| c > 0xffffff)
                     || o.surface.uv.iter().any(|u| !(0.01..=256.).contains(u))
                     || !o.rotation.is_finite()

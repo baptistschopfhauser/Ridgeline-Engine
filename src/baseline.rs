@@ -142,3 +142,220 @@ fn gpu_demo_parity() {
     gpu.set_gpu(false);
     assert!(!gpu.gpu_active());
 }
+
+#[test]
+fn material_lab_checks() {
+    let mut scene = levels::lab();
+    scene.validate().unwrap();
+    let mut decoded: Scene = serde_json::from_slice(&serde_json::to_vec(&scene).unwrap()).unwrap();
+    assert_eq!(decoded, scene);
+    assert!(decoded.migrate(1).is_err());
+    let mut cpu = render::Frame::editor();
+    let lib = Library::default();
+    let draw = |f: &mut render::Frame, scene: &Scene| {
+        f.scene(
+            (720, 420),
+            scene,
+            &lib,
+            ([0., 1.4, -16.], 0., 29.),
+            None,
+            None,
+        )
+    };
+    draw(&mut cpu, &scene);
+    let first = cpu.rgb.clone();
+    #[cfg(windows)]
+    {
+        let mut gpu = render::Frame::editor();
+        gpu.set_gpu(true);
+        if gpu.gpu_active() {
+            draw(&mut gpu, &scene);
+            assert!(gpu.gpu_active());
+            let delta = first.iter().zip(&gpu.rgb).filter(|(a, b)| a != b).count();
+            assert!(delta < first.len() / 100, "{delta} pixels");
+        } else {
+            assert!(std::env::var_os("RIDGELINE_REQUIRE_GPU").is_none());
+        }
+    }
+    scene.objects[29].position[0] = 0.;
+    draw(&mut cpu, &scene);
+    assert!(first.iter().zip(&cpu.rgb).filter(|(a, b)| a != b).count() > 5000);
+    scene.objects[0].surface.pbr.as_mut().unwrap().metallic = 2.;
+    assert!(scene.validate().is_err());
+}
+
+#[test]
+fn lighting_captures() {
+    use openworld_engine::lighting::{Finish, Kind};
+    let mut f = render::Frame::editor();
+    let mut lab = levels::lab();
+    let mut room = lab.clone();
+    room.objects.retain(|o| o.id >= 15);
+    for (id, pos, scale) in [
+        (51, [0., 3., -17.], [20., 6., 0.2]),
+        (52, [-9., 3., -10.], [0.2, 6., 14.]),
+        (53, [9., 3., -10.], [0.2, 6., 14.]),
+    ] {
+        let mut wall = Scene::default().objects.remove(0);
+        wall.id = id;
+        wall.position = pos;
+        wall.scale = scale;
+        wall.surface.pbr = Some(Finish::default());
+        room.objects.push(wall);
+    }
+    room.objects[14].surface.pbr.as_mut().unwrap().light = Kind::Area;
+    room.objects[15].surface.pbr.as_mut().unwrap().light = Kind::Spot;
+    lab.objects[28].surface.pbr.as_mut().unwrap().light = Kind::Sun;
+    lab.objects[28].surface.pbr.as_mut().unwrap().power = 1.;
+    let lib = Library::default();
+    let dir = Path::new("target/evidence");
+    fs::create_dir_all(dir).unwrap();
+    for (name, scene, view, angle, zoom) in [
+        ("indoor", room, [0., 2., -13.], 0.07, 42.),
+        ("outdoor", lab, [0., 1., -16.], 0.22, 38.),
+    ] {
+        scene.validate().unwrap();
+        f.pitch = Some(if name == "indoor" { 0.25 } else { 0.78 });
+        f.scene((960, 540), &scene, &lib, (view, angle, zoom), None, None);
+        assert!(!f.limited && f.visible >= 12);
+        let bytes: Vec<u8> = f.rgb.iter().flat_map(|x| x.to_le_bytes()).collect();
+        fs::write(dir.join(format!("{name}.bgra")), bytes).unwrap();
+    }
+}
+#[test]
+fn edit_surface_in_editor() {
+    let mut a = Studio::new(Scene::default());
+    a.act(Action::Lab);
+    a.act(Action::Field(Field::Number(13)));
+    for c in "0.66".chars() {
+        a.type_char(c);
+    }
+    a.type_char('\r');
+    assert_eq!(a.scene.objects[a.sel].surface.pbr.unwrap().roughness, 0.66);
+    a.act(Action::CycleLamp);
+    a.act(Action::Address);
+    a.act(Action::Alpha);
+    let m = a.scene.objects[a.sel].surface.pbr.unwrap();
+    assert!(m.clamp && m.opaque);
+    a.act(Action::Undo);
+    assert!(!a.scene.objects[a.sel].surface.pbr.unwrap().opaque);
+    let old = a.scene.clone();
+    a.act(Action::Play);
+    a.act(Action::Play);
+    assert_eq!(a.scene, old);
+}
+
+#[cfg(windows)]
+#[test]
+fn gpu_timestamp_report() {
+    let mut f = render::Frame::editor();
+    f.set_gpu(true);
+    if !f.gpu_active() {
+        return;
+    }
+    let root = Path::new("target/timestamp-assets");
+    starter::seed(root).unwrap();
+    let lib = Library::scan(root);
+    assert!(lib.items.len() >= 6);
+    let mut report = String::from(
+        "960x540 median of 12 frames after three warmups. GPU Dispatch only, host includes readback.\n",
+    );
+    for (name, scene) in [
+        ("Material Lab", levels::lab()),
+        ("City Run", levels::district(&lib)),
+    ] {
+        let mut software = render::Frame::editor();
+        let mut cpu = vec![];
+        let mut gpu = vec![];
+        let mut host = vec![];
+        for frame in 0..15 {
+            let begin = Instant::now();
+            software.scene(
+                (960, 540),
+                &scene,
+                &lib,
+                ([0., 1.4, -16.], 0., 29.),
+                None,
+                None,
+            );
+            if frame >= 3 {
+                cpu.push(begin.elapsed().as_secs_f64() * 1000.);
+            }
+            let start = Instant::now();
+            f.scene(
+                (960, 540),
+                &scene,
+                &lib,
+                ([0., 1.4, -16.], 0., 29.),
+                None,
+                None,
+            );
+            assert!(f.gpu_active());
+            if frame >= 3 {
+                host.push(start.elapsed().as_secs_f64() * 1000.);
+                if let Some(t) = f.dispatch_ms() {
+                    assert!(t.is_finite() && t >= 0.);
+                    gpu.push(t);
+                }
+            }
+        }
+        cpu.sort_by(f64::total_cmp);
+        gpu.sort_by(f64::total_cmp);
+        host.sort_by(f64::total_cmp);
+        let median = |v: &[f64]| {
+            if v.is_empty() {
+                "unavailable".into()
+            } else {
+                format!("{:.3} ms", (v[v.len() / 2] + v[(v.len() - 1) / 2]) / 2.)
+            }
+        };
+        report.push_str(&format!(
+            "{name}: GPU {} ({} samples), host {}, CPU {}\n",
+            median(&gpu),
+            gpu.len(),
+            median(&host),
+            median(&cpu)
+        ));
+    }
+    fs::create_dir_all("target/evidence").unwrap();
+    fs::write("target/evidence/gpu-012.txt", report).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn textured_pbr_matches_cpu() {
+    let root = Path::new("target/lit-assets");
+    starter::seed(root).unwrap();
+    let lib = Library::scan(root);
+    let mut s = levels::demo(&lib);
+    s.version = 2;
+    let mut gpu = render::Frame::editor();
+    gpu.set_gpu(true);
+    if !gpu.gpu_active() {
+        return;
+    }
+    let mut cpu = render::Frame::editor();
+    for clamp in [true, false] {
+        for o in &mut s.objects {
+            o.surface.pbr = Some(openworld_engine::lighting::Finish {
+                clamp,
+                opaque: clamp,
+                metallic: 0.35,
+                ..Default::default()
+            });
+        }
+        for f in [&mut gpu, &mut cpu] {
+            f.scene(
+                (640, 360),
+                &s,
+                &lib,
+                ([0., 3., -16.], 0.3, 18.),
+                Some(0),
+                None,
+            );
+        }
+        assert!(gpu.gpu_active());
+        assert!(cpu.ids.iter().zip(&gpu.ids).filter(|(a, b)| a != b).count() < 230);
+        assert!(cpu.rgb.iter().zip(&gpu.rgb).filter(|(a, b)| a != b).count() < 2304);
+    }
+}

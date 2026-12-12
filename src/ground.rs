@@ -210,6 +210,44 @@ impl Frame {
             }
         }
     }
+    pub(super) fn sphere_shadow(&mut self, cam: &Camera, pos: [f64; 3], scale: [f64; 3]) {
+        let [x, y, z] = pos;
+        if y < 0. || y > scale[1] * 3. {
+            return;
+        }
+        let p = cam.vertex(
+            [
+                (x - cam.origin[0] + y * 0.36) as f32,
+                -(cam.origin[1] as f32),
+                (z - cam.origin[2] - y * 0.24) as f32,
+            ],
+            [0.; 2],
+        );
+        let denom = 1. - p[2] * cam.inv;
+        if denom <= 0.08 {
+            return;
+        }
+        let [cx, cy, ..] = cam.screen(p, self.w, self.h);
+        let rx = (cam.k * scale[0].max(scale[2]) as f32 * 0.63 / denom).max(0.1);
+        let ry = rx * cam.tilt.0.abs().max(0.13);
+        let strength = (0.84 / (1. + (y / scale[1]) as f32)).clamp(0., 0.8);
+        let xs = ((cx - rx) as usize).min(self.w)..((cx + rx).ceil() as usize).min(self.w);
+        let ys = ((cy - ry) as usize).min(self.h)..((cy + ry).ceil() as usize).min(self.h);
+        let cost = xs.len() * ys.len();
+        if cost > self.budget {
+            return;
+        }
+        self.budget -= cost;
+        for row in ys {
+            let v = (row as f32 - cy) / ry;
+            for col in xs.clone() {
+                let u = (col as f32 - cx) / rx;
+                let fall = (1. - u * u - v * v).max(0.);
+                let at = row * self.w + col;
+                self.rgb[at] = shade(self.rgb[at], (256. * (1. - strength * fall)) as u32);
+            }
+        }
+    }
     pub(super) fn contact(&mut self, cam: &Camera, pos: [f64; 3], size: [f64; 3], angle: f64) {
         let (s, c) = angle.sin_cos();
         let [x, y, z] = pos;

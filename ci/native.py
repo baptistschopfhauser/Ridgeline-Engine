@@ -55,3 +55,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert primary.read_bytes()==original
     assert next(alternate.parent.glob('scene-b.json.*.damaged')).read_bytes()==b'{'
 print('Independent Scene B recovery and export passed')
+
+with tempfile.TemporaryDirectory() as tmp:
+    project = Path(tmp)
+    run(exe,'--project',project,'--build-lab')
+    lab = next((project / 'Builds').glob('Player-*'))
+    run(lab / ('Player'+suffix),'--cpu','--smoke')
+    if os.name == 'nt':
+        run(lab / 'Player.exe','--gpu','--smoke')
+    shutil.make_archive(str(root / 'target/ci-lab'),'zip',lab)
+print('Material Lab export passed')

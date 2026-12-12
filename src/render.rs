@@ -58,7 +58,13 @@ pub struct Frame {
     pub tris: usize,
     pub proxies: usize,
 }
+static SPHERE: LazyLock<Mesh> = LazyLock::new(crate::lighting::sphere);
+#[derive(Clone, Copy, Default)]
 struct Material<'a> {
+    finish: Option<crate::lighting::Finish>,
+    lamps: &'a [crate::lighting::Lamp],
+    exposure: f32,
+    terms: crate::lighting::Terms,
     tilt: [f64; 2],
     texture: Option<&'a Texture>,
     uv: [f32; 2],
@@ -158,6 +164,13 @@ impl Frame {
             Err(reason) => self.backend_error = Some(reason),
         }
     }
+    pub fn dispatch_ms(&self) -> Option<f64> {
+        #[cfg(windows)]
+        if let Some(gpu) = &self.gpu {
+            return gpu.dispatch_ms;
+        }
+        None
+    }
     pub fn readback_bytes(&self) -> usize {
         #[cfg(windows)]
         if let Some(gpu) = &self.gpu {
@@ -204,7 +217,13 @@ impl Frame {
         if xs.is_empty() {
             return;
         }
-        let solid = shade(mat.color, light);
+        let solid = if mat.texture.is_some() || self.gpu_active() {
+            0
+        } else if mat.terms.flags != 0 {
+            mat.terms.evaluate(mat.color)
+        } else {
+            shade(mat.color, light)
+        };
         let ys = bounds(1, self.h);
         let work = xs.len() * ys.len();
         if work > self.budget {
@@ -265,12 +284,18 @@ impl Frame {
                     continue;
                 }
                 let color = if let Some(t) = mat.texture {
-                    let idx =
-                        |uv: f32, n: usize| (((uv - uv.floor()) * n as f32) as usize).min(n - 1);
+                    let idx = |uv: f32, n: usize| {
+                        (((if mat.terms.flags & 2 != 0 {
+                            uv.clamp(0., 1.)
+                        } else {
+                            uv - uv.floor()
+                        }) * n as f32) as usize)
+                            .min(n - 1)
+                    };
                     let w = 1. / (1. + self.inv * z).max(0.000001);
                     let p =
                         t.rgb[idx(interp(3) * w, t.w) + (t.h - 1 - idx(interp(4) * w, t.h)) * t.w];
-                    if p >> 24 < 128 {
+                    if p >> 24 < 128 && mat.terms.flags & 4 == 0 {
                         continue;
                     }
                     let color = if let Some(tint) = mat.tint {
@@ -281,7 +306,11 @@ impl Frame {
                     } else {
                         p
                     };
-                    shade(color, light)
+                    if mat.terms.flags != 0 {
+                        mat.terms.evaluate(color)
+                    } else {
+                        shade(color, light)
+                    }
                 } else {
                     solid
                 };
@@ -349,6 +378,30 @@ impl Frame {
             }
             let dot = (-0.46 * x + 0.82 * y + 0.33 * z) / len;
             let light = (115. + 135. * dot.abs().min(1.)) as u32;
+            let mut mat = mat;
+            if let Some(m) = mat.finish {
+                use crate::lighting::{illuminate, unit};
+                let pos = std::array::from_fn(|i| (world[0][i] + world[1][i] + world[2][i]) / 3.);
+                let n = if m.sphere && std::ptr::eq(mesh, &*SPHERE) {
+                    unit(std::array::from_fn(|i| {
+                        (pos[i] - offset[i]) / scale[i].powi(2)
+                    }))
+                } else {
+                    unit([x, y, z])
+                };
+                let dir = [-cam.s * cam.tilt.1, cam.tilt.0, cam.c * cam.tilt.1];
+                let v = unit(std::array::from_fn(|i| dir[i] - pos[i] * cam.inv));
+                // Only cull the closed procedural sphere. Imported models may be
+                // two-sided. Alpha-masked spheres still need their far surface.
+                if m.sphere
+                    && std::ptr::eq(mesh, &*SPHERE)
+                    && (mat.texture.is_none() || m.opaque)
+                    && crate::lighting::dot([x, y, z], v) <= 0.
+                {
+                    continue;
+                }
+                mat.terms = illuminate(m, mat.lamps, mat.exposure, pos, n, v);
+            }
             let points: Tri = std::array::from_fn(|i| {
                 cam.vertex(world[i], [tri[i][3] * mat.uv[0], tri[i][4] * mat.uv[1]])
             });
@@ -412,6 +465,10 @@ impl Frame {
         }
         self.floor(&cam, drive.map(|d| d.road_x).or(scene.road.then_some(0.)));
         for o in &scene.objects {
+            if o.surface.pbr.is_some_and(|p| p.sphere) {
+                self.sphere_shadow(&cam, o.position, o.scale);
+                continue;
+            }
             self.contact(
                 &cam,
                 o.position,
@@ -428,10 +485,21 @@ impl Frame {
             let (pos, angle) = self.drive_pose.unwrap_or((d.position, d.yaw));
             self.contact(&cam, pos, [1.8, 1., 3.8], angle);
         }
+        let lamps: Vec<_> = scene
+            .objects
+            .iter()
+            .filter_map(|o| crate::lighting::Lamp::from(o, cam.origin))
+            .take(16)
+            .collect();
         for (i, o) in scene.objects.iter().enumerate() {
             let mesh = match o.asset.as_ref().and_then(|id| lib.get(id)) {
                 Some(Data::Model(m)) => m,
                 _ => &*CUBE,
+            };
+            let mesh = if o.surface.pbr.is_some_and(|m| m.sphere) {
+                &*SPHERE
+            } else {
+                mesh
             };
             let texture = match o.texture.as_ref().and_then(|id| lib.get(id)) {
                 Some(Data::Image(t)) => Some(t),
@@ -450,6 +518,10 @@ impl Frame {
                 mesh,
                 Material {
                     texture,
+                    finish: o.surface.pbr,
+                    lamps: &lamps,
+                    exposure: scene.game.exposure,
+                    terms: Default::default(),
                     tilt: o.tilt,
                     color: o.surface.tint.unwrap_or(color),
                     uv: o.surface.uv,
@@ -466,6 +538,7 @@ impl Frame {
                 tint: None,
                 color,
                 id: 0,
+                ..Default::default()
             };
             for t in &d.tiles {
                 for b in &t.buildings {
@@ -546,6 +619,7 @@ pub fn inspect(data: &Data, size: usize, angle: f32, zoom: f32) -> Vec<u32> {
                     uv: [1.; 2],
                     tint: None,
                     id: 1,
+                    ..Default::default()
                 },
             );
         }
@@ -756,6 +830,7 @@ fn gpu_compact_and_wide_picking() {
                 tint: None,
                 color: 0,
                 id: i as u32 * 65537,
+                ..Default::default()
             };
             gpu.triangle(
                 [

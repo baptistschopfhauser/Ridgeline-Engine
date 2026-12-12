@@ -1,18 +1,18 @@
 # Ridgeline Engine development plan
 
-**12 December 2026 | 0.10.0 Windows Stable | Native Rust | Windows and Linux**
+**12 December 2026 | 0.12.0 Windows Stable | Native Rust | Windows and Linux**
 
 **Next action (0.8.1-2)** — Check [Native checks](https://github.com/baptistschopfhauser/Ridgeline-Engine/actions/workflows/native.yml) on the same commit for Windows and Ubuntu. If there is no run, dispatch the workflow on main. Record the run URL and download both reports.
 
 [Backlog](DEVELOPMENT_BACKLOG.csv) · [Test instructions](CHECKPOINT.md) · [Recovery](BASELINE.md) · [CPU measurements](benchmarks/windows-rc1.txt)
 
-## [0.10.0 Windows Stable](RELEASE.md)
+## [0.12.0 Windows Stable](RELEASE.md)
 
 The Windows CPU editor and exported player have a separate stable build. D3D11 remains experimental. The cross-platform reliability and GPU reviews remain open.
 
 ## 0.8.1 checklist at a glance
 
-**Three of four implementation tasks are complete. Release approval is still open.** The current build is RC1. The source audit covered commit 14f7a1a. [Windows rerun and test names](benchmarks/windows-audit.txt)
+**Three of four implementation tasks are complete. Release approval is still open.** This historical checklist tracks RC1. The source audit covered commit 14f7a1a. [Windows rerun and test names](benchmarks/windows-audit.txt)
 
 - [x] **0.8.1-1** Recovery archives, Git baseline and offline build instructions.
 - [ ] **0.8.1-2** CI and native platform verification. The local Windows run passed. Hosted jobs and hardware runner readiness remain unverified.
@@ -29,6 +29,8 @@ The full checklist below separates tests that passed locally from implementation
 | 0.8.1 — Reliability | Restored the 0.8 baseline, built offline and passed 49 Windows checks, including a private scene copy and standalone startup. | Hosted CI results, native Linux testing and matching interactive checks on both systems. |
 | 0.9 — GPU rendering | The CPU backend accepts scene snapshots and reports timings. Windows F8 switching and GPU color and picking comparisons pass. | Native GPU presentation, DX12 and Vulkan, cross-platform visual parity and recovery tests. |
 | 0.10 — Workspace | Two independent scene documents, Ctrl+P asset search, resizable panels and a floating Windows session window. | General docking, simultaneous views, physical monitor changes and DPI verification. |
+| 0.11 - Kernel | Parent links, schema checks, simulation, cancellation and static systems. | Full ECS, workspace separation and leak measurement. |
+| 0.12 - Materials | [Material Lab](docs/materials.png), direct lights and [GPU timings](benchmarks/windows-012.txt). | Shadow qualification, normal maps, probes, Forward+ and deferred comparison. |
 
 Git records v0.8.0 at b91941f, RC1 work at 12ed03f and the README at b155481. The local origin/main reference pointed to b155481 at review time.
 
@@ -63,7 +65,7 @@ The benchmark renders at 1480 × 720 before scaling. It uses one warmup, 64 samp
 
 ## Reading the backlog
 
-The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 3 rows are done, 24 are in progress, 2 are blocked and 84 are planned. Work packages vary in size, so row counts do not measure percentage completion.
+The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 3 rows are done, 31 are in progress, 2 are blocked and 77 are planned. Work packages vary in size, so row counts do not measure percentage completion.
 
 The CSV is the working queue. Maintain stable IDs and update status, evidence and notes together. Independent checks and prototypes can proceed early. Close a milestone only after all its dependencies and its separate acceptance review pass.
 
@@ -176,25 +178,41 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 
 ### 0.11 · Engine modules and ECS
 
-- [ ] **0.11-1** Split a Cargo workspace into core, platform, assets, renderer, runtime, editor and tools. Keep editor dependencies out of the player.
+- [ ] **0.11-1** *In progress* - Split a Cargo workspace into core, platform, assets, renderer, runtime, editor and tools. Keep editor dependencies out of the player.
+  - [x] Extract workspace kernel for entity lookup, parent ordering and static system scheduling. [Evidence](crates/kernel/src/lib.rs)
+  - [ ] Split platform, assets, renderer, runtime, editor and player dependencies.
 - [ ] **0.11-2** *In progress* - Evaluate bevy_ecs and glam. Map stable object IDs to entities, components and transform hierarchies. Version scene schemas and write reversible migrations. [Evidence](src/lib.rs)
   - [x] Preserve object IDs and transforms through scene serialization.
-  - [ ] Map IDs to ECS entities, implement hierarchies and test reversible schema migrations.
+  - [x] Validate hierarchy IDs and propagate translation and yaw in Play. Test lossless schema migration and reject destructive downgrade. [Evidence](src/runtime.rs)
+  - [ ] Evaluate ECS backends, inherited scale and full orientation.
 - [ ] **0.11-3** *In progress* - Add fixed and variable schedules, events, jobs, async loading, cancellation, memory tracking and resource budgets. Profile before adding custom allocators. [Evidence](src/runtime.rs)
   - [x] Run gameplay at a fixed step with interpolated display poses.
-  - [ ] Implement general scheduling, event delivery, cancellable jobs and resource budgets.
-- [ ] **0.11-4** Define plugin manifests, dependency resolution, configuration and module loading. Start with statically registered Rust plugins. Isolate reloadable code behind a versioned boundary.
+  - [x] Deliver pickup IDs each tick and support cancellation between asset files with a bounded cache. [Evidence](src/runtime.rs)
+  - [ ] General job orchestration, display systems and memory reports.
+- [ ] **0.11-4** *In progress* - Define plugin manifests, dependency resolution, configuration and module loading. Start with statically registered Rust plugins. Isolate reloadable code behind a versioned boundary.
+  - [x] Check static plugin API, dependency order and refusal to unload required systems. [Evidence](crates/kernel/src/lib.rs)
+  - [ ] External manifests, configuration and a reloadable module boundary.
 
-- [ ] **0.11-G** Release review. Round-trip 0.8 scenes with identical IDs. Run a headless simulation, unload a plugin safely, cancel loads and verify no leaked handles after 100 scene changes.
+- [ ] **0.11-G** *In progress* - Release review. Round-trip 0.8 scenes with identical IDs. Run a headless simulation, unload a plugin safely, cancel loads and verify no leaked handles after 100 scene changes.
+  - [x] Run copied project, 600 headless steps, plugin unload, cancellation and 100 runtime replacements. [Evidence](src/baseline.rs)
+  - [ ] Measure OS handles over scene changes and complete platform qualification.
 
 ### 0.12 · PBR and direct lighting
 
-- [ ] **0.12-1** Establish world units, tangent space, linear color, sRGB inputs, HDR targets, tone mapping and exposure.
-- [ ] **0.12-2** Implement base color, roughness, metallic, normals, AO, emission, alpha modes, texture samplers and material instances.
-- [ ] **0.12-3** Add directional, point, spot and area lights, image-based lighting, reflection probes, dynamic and cascaded shadows, contact shadows and ambient occlusion.
+- [ ] **0.12-1** *In progress* - Establish world units, tangent space, linear color, sRGB inputs, HDR targets, tone mapping and exposure.
+  - [x] Use metre units, linear RGB lighting, sRGB conversion, exposure and tone mapping. [Evidence](src/lighting.rs)
+  - [ ] Tangent space, persistent HDR target and output validation.
+- [ ] **0.12-2** *In progress* - Implement base color, roughness, metallic, normals, AO, emission, alpha modes, texture samplers and material instances.
+  - [x] Edit per-object PBR parameters, sphere geometry, AO, emission, texture wrapping and alpha masking. [Evidence](src/ui.rs)
+  - [ ] Normal maps, filtered sampling and shared material instances.
+- [ ] **0.12-3** *In progress* - Add directional, point, spot and area lights, image-based lighting, reflection probes, dynamic and cascaded shadows, contact shadows and ambient occlusion.
+  - [x] Render sun, point, spot and four-sample area lighting, analytic sky and ground contacts. [Evidence](src/lighting.rs)
+  - [ ] IBL, reflection probes, dynamic shadow maps, cascades and scene AO.
 - [ ] **0.12-4** Build a Forward+ path. Prototype deferred lighting against the same test scenes and document the cost of each path.
 
-- [ ] **0.12-G** Release review. Capture a material sphere grid and indoor and outdoor lighting tests. Moving lights update correctly, shadow seams stay within agreed visual tolerances and GPU times are recorded.
+- [ ] **0.12-G** *In progress* - Release review. Capture a material sphere grid and indoor and outdoor lighting tests. Moving lights update correctly, shadow seams stay within agreed visual tolerances and GPU times are recorded.
+  - [x] Capture sphere grid, indoor and outdoor frames. Verify moving lights, CPU/GPU parity and hardware dispatch times. [Evidence](benchmarks/windows-012.txt)
+  - [ ] Define shadow seam thresholds and finish renderer and platform reviews.
 
 ### 0.13 · Precise viewport editing
 

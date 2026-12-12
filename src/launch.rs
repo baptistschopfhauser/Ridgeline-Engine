@@ -58,6 +58,11 @@ pub fn start() -> io::Result<bool> {
         println!("{}", root.join(name).display());
         return Ok(false);
     }
+    if flag == "--build-lab" {
+        let folder = package::build(&levels::lab(), &Library::default())?;
+        println!("{}", root.join(folder).display());
+        return Ok(false);
+    }
     if flag == "--simulate" {
         let scene = load(PATH)?;
         let mut runtime = Runtime::new(&scene);
