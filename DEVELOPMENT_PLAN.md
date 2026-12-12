@@ -6,6 +6,18 @@
 
 [Backlog](DEVELOPMENT_BACKLOG.csv) · [Test instructions](CHECKPOINT.md) · [Recovery](BASELINE.md) · [CPU measurements](benchmarks/windows-rc1.txt)
 
+## 0.8.1 checklist at a glance
+
+**Three of four implementation tasks are complete. Release approval is still open.** The current build is RC1. The source audit covered commit 14f7a1a. [Windows rerun and test names](benchmarks/windows-audit.txt)
+
+- [x] **0.8.1-1** Recovery archives, Git baseline and offline build instructions.
+- [ ] **0.8.1-2** CI and native platform verification. The local Windows run passed. Hosted jobs and hardware runner readiness remain unverified.
+- [x] **0.8.1-3** Scene fixtures, private copy, exact save round trips and invalid input checks.
+- [x] **0.8.1-4** Repeatable CPU benchmark, allocation counters, panic logging and report collection.
+- [ ] **0.8.1-G** Release approval. Confirm visible keyboard workflows, native Linux and cross-platform captures before tagging.
+
+The full checklist below separates tests that passed locally from implementation verified by reading the code. Each checked item describes only the scope named. A configured job does not establish a successful run. An unchecked item can mean either missing implementation or missing evidence.
+
 ## Release status
 
 | Milestone | Verified work | What still blocks acceptance |
@@ -26,9 +38,9 @@ Git records v0.8.0 at b91941f, RC1 work at 12ed03f and the README at b155481. Th
 | 4 | Verify the Monday hardware job has trusted runners and an interactive display. | Runner labels, schedule and run link. The existing job measures the CPU backend even on a GPU host. |
 | 5 | Review 0.8.1-G. Fix regressions and repeat failed checks before tagging. | Record the decision, owner and evidence in the backlog. Leave the gate blocked if evidence is missing. |
 
-## Windows RC1 reference
+## Windows RC1 reference (original run)
 
-The benchmark renders at 1480 × 720 before scaling. It uses one warmup, 64 samples and a repeatable camera path. These times exclude window presentation and cannot establish displayed FPS.
+The benchmark renders at 1480 × 720 before scaling. It uses one warmup, 64 samples and a repeatable camera path. The [audit rerun](benchmarks/windows-audit.txt) is stored separately so the original figures remain available. These times exclude window presentation and cannot establish displayed FPS.
 
 | Scene | Scale | Median | p95 |
 | --- | ---: | ---: | ---: |
@@ -47,7 +59,7 @@ The benchmark renders at 1480 × 720 before scaling. It uses one warmup, 64 samp
 
 ## Reading the backlog
 
-The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 3 rows are done, 5 are in progress, 2 are blocked and 103 are planned. Work packages vary in size, so row counts do not measure percentage completion.
+The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 3 rows are done, 22 are in progress, 2 are blocked and 86 are planned. Work packages vary in size, so row counts do not measure percentage completion.
 
 The CSV is the working queue. Maintain stable IDs and update status, evidence and notes together. Independent checks and prototypes can proceed early. Close a milestone only after all its dependencies and its separate acceptance review pass.
 
@@ -69,39 +81,93 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 
 ### 0.8.1 · Protect the working editor
 
-- [x] **0.8.1-1** Freeze a copy of 0.8 and create a Git baseline. Back up projects and assets separately. Record the Rust toolchain, lockfile, release build and offline dependency procedure.
-- [ ] **0.8.1-2** *In progress* — Add Windows and Linux CI for formatting, Clippy, tests, native startup and standalone packaging. Run Linux on X11 or XWayland and schedule physical GPU tests.
-- [x] **0.8.1-3** Create fixtures for Blank, Demo, City Run, a user scene copy, malformed imports and missing assets. Record selected IDs, transforms, thumbnails and expected save data.
-- [x] **0.8.1-4** Record repeatable camera paths, fixed seeds and benchmark settings. Add crash logs, memory counters and a benchmark report to CI.
+- [x] **0.8.1-1** Freeze a copy of 0.8 and create a Git baseline. Back up projects and assets separately. Record the Rust toolchain, lockfile, release build and offline dependency procedure. [Evidence](BASELINE.md)
+  - [x] Freeze the engine, current assets and private project in separate archives.
+  - [x] Verify all five entries in SHA256SUMS against the backup files.
+  - [x] Verify the Git recovery bundle and tag v0.8.0 at b91941f.
+  - [x] Document Rust, Cargo, the lockfile, release build and offline restore procedure.
+- [ ] **0.8.1-2** *In progress* — Add Windows and Linux CI for formatting, Clippy, tests, native startup and standalone packaging. Run Linux on X11 or XWayland and schedule physical GPU tests. [Evidence](.github/workflows/native.yml)
+  - [x] Define Windows and Ubuntu jobs with locked dependencies, formatting, Clippy, release builds and tests.
+  - [x] Add the Linux Xvfb launch path and archive logs, captures and a player package.
+  - [x] Run formatting, strict Clippy and the release build locally on Windows.
+  - [x] Run all 49 Windows checks, start the native editor and launch the exported player.
+  - [x] Configure the conditional Monday hardware schedule.
+  - [ ] Record a green hosted Windows run and its commit SHA.
+  - [ ] Record the matching Ubuntu run, including X11 startup and player launch.
+  - [ ] Verify trusted hardware runners and the opt-in variable. Retain the first scheduled report. The job currently benchmarks the CPU.
+- [x] **0.8.1-3** Create fixtures for Blank, Demo, City Run, a user scene copy, malformed imports and missing assets. Record selected IDs, transforms, thumbnails and expected save data. [Evidence](src/baseline.rs)
+  - [x] Round-trip Blank, Demo and City Run with 0, 26 and 260 objects.
+  - [x] Check object IDs, positions, undo and scene restoration after Play.
+  - [x] Generate and hash six starter thumbnails. Record serialized scenes.
+  - [x] Run the opt-in private 0.8 project test with RIDGELINE_TEST_COPY set.
+  - [x] Reject missing references and malformed OBJ, GLB, FBX and PNG inputs.
+- [x] **0.8.1-4** Record repeatable camera paths, fixed seeds and benchmark settings. Add crash logs, memory counters and a benchmark report to CI. [Evidence](benchmarks/windows-audit.txt)
+  - [x] Use the same deterministic yaw sequence at 100% and 75% scale with 64 samples after warmup. No random seed is needed.
+  - [x] Report median and p95 CPU times for both scenes and record buffer and asset bytes.
+  - [x] Install the Rust panic hook and keep diagnostic logs outside the repository.
+  - [x] Generate benchmark.txt with the CI driver and configure artifact collection.
 
-**Acceptance** Both native builds load a copied 0.8 project. Save, reopen, undo, F5, Esc and exported player pass without touching the original. Store baseline captures.
+- [ ] **0.8.1-G** *Blocked* - Release review. Both native builds load a copied 0.8 project. Save, reopen, undo, F5, Esc and exported player pass without touching the original. Store baseline captures. [Evidence](benchmarks/windows-audit.txt)
+  - [x] On Windows, validate a restored copy, save and reopen the scene, exercise undo and Play state restoration.
+  - [x] Export the copied game, launch its player and verify the source copy hashes remain unchanged.
+  - [x] Generate the six Windows reference captures.
+  - [ ] Verify the actual F5 and Esc keyboard sequence in a visible Windows session. Action-level tests alone do not prove this.
+  - [ ] Repeat the copied-project workflow on native Linux, including Save, Undo, F5, Esc and player launch.
+  - [ ] Archive both platform capture sets, compare them and link both CI reports before tagging.
 
 ### 0.9 · GPU viewport and player
 
-- [ ] **0.9-1** *In progress* — Define a renderer interface with scene snapshots, camera, resize, picking and timing. Keep the CPU renderer selectable for comparison and recovery.
-- [ ] **0.9-2** *Blocked* — Prototype wgpu and WGSL on native windows. Prove DirectX 12 on Windows and Vulkan on Linux. Test winit before replacing platform event loops.
-- [ ] **0.9-3** Implement vertex and index buffers, depth testing, texture sampling, camera uniforms, ground, road, selection IDs, outlines and gizmo overlays.
-- [ ] **0.9-4** Add GPU resource ownership, asynchronous staging, shader cache and hot reload. Introduce a render graph, compute pass, GPU timestamps and device recovery.
+- [ ] **0.9-1** *In progress* — Define a renderer interface with scene snapshots, camera, resize, picking and timing. Keep the CPU renderer selectable for comparison and recovery. [Evidence](src/viewport.rs)
+  - [x] Pass immutable scene, library, camera, selected object and output dimensions to the CPU backend.
+  - [x] Test scaled picking after resize and report elapsed time and buffer allocation.
+  - [ ] Remove direct CPU pixel dependencies from UI presentation.
+  - [ ] Add backend selection and a tested fallback after GPU initialization failure.
+- [ ] **0.9-2** *Blocked* — Prototype wgpu and WGSL on native windows. Prove DirectX 12 on Windows and Vulkan on Linux. Test winit before replacing platform event loops. [Evidence](Cargo.toml)
+  - [ ] Resolve wgpu and winit in a connected checkout with locked dependencies.
+  - [ ] Create a WGSL test surface on Windows DX12 and Linux Vulkan.
+  - [ ] Record adapter, DPI, minimize, resize and device recovery results.
+- [ ] **0.9-3** Implement vertex and index buffers, depth testing, texture sampling, camera uniforms, ground, road, selection IDs, outlines and gizmo overlays. [Evidence](src/render.rs)
+  - [ ] Render one textured GPU mesh and compare UVs, depth and camera orientation against the CPU fixture.
+  - [ ] Draw the road and ground. Compare object IDs, outlines and gizmos at three render scales.
+- [ ] **0.9-4** Add GPU resource ownership, asynchronous staging, shader cache and hot reload. Introduce a render graph, compute pass, GPU timestamps and device recovery. [Evidence](src/viewport.rs)
+  - [ ] Track GPU resource lifetimes and asynchronous uploads.
+  - [ ] Test shader caching, hot reload, a compute pass, GPU timing and recovery after device loss.
 
-**Acceptance** Demo and City Run run in editor and player on both backends. Compare screenshots and picks at three scales. Exercise resize, minimize, device failure and CPU fallback.
+- [ ] **0.9-G** Release review. Demo and City Run run in editor and player on both backends. Compare screenshots and picks at three scales. Exercise resize, minimize, device failure and CPU fallback.
 
 ### 0.10 · Native editor workspace
 
-- [ ] **0.10-1** Prototype egui and docking against the GPU viewport. Validate input capture, text editing, high DPI and multiple monitors before committing.
-- [ ] **0.10-2** *In progress* — Build dockable, resizable and floating Outliner, Inspector, Content Browser, Console, Timeline shell and viewport panels. Persist and reset workspaces.
-- [ ] **0.10-3** *In progress* — Add tabs for multiple scenes and viewports, fullscreen, command palette, global search, key bindings, context menus, tooltips and notifications.
-- [ ] **0.10-4** *In progress* — Design original branding, icons, splash and loading progress, light and dark themes, UI scaling, preferences and project settings.
+- [ ] **0.10-1** Prototype egui and docking against the GPU viewport. Validate input capture, text editing, high DPI and multiple monitors before committing. [Evidence](src/ui.rs)
+  - [ ] Prototype docking with a live GPU viewport.
+  - [ ] Test pointer capture, focused text input, keyboard navigation and multiple display scales.
+- [ ] **0.10-2** *In progress* — Build dockable, resizable and floating Outliner, Inspector, Content Browser, Console, Timeline shell and viewport panels. Persist and reset workspaces. [Evidence](src/workspace.rs)
+  - [x] Resize the Outliner and asset tray. Persist, clamp and reset their dimensions.
+  - [ ] Add movable dock tabs, floating panels, Console and Timeline.
+  - [ ] Restore a saved layout after disconnecting a monitor.
+- [ ] **0.10-3** *In progress* — Add tabs for multiple scenes and viewports, fullscreen, command palette, global search, key bindings, context menus, tooltips and notifications. [Evidence](src/ui.rs)
+  - [x] Expand the viewport with F11 and return to the workspace.
+  - [x] Search commands and scene objects with Ctrl+P. Keep text input separate from transform shortcuts.
+  - [ ] Add independent scene tabs and viewports with separate selection and undo state.
+  - [ ] Extend search across assets. Add remapping, context menus, tooltips and notifications.
+- [ ] **0.10-4** *In progress* — Design original branding, icons, splash and loading progress, light and dark themes, UI scaling, preferences and project settings. [Evidence](src/windows.rs)
+  - [x] Show Ridgeline branding in the window and toolbar.
+  - [ ] Complete icons, splash, loading progress and themes.
+  - [ ] Verify persisted settings, preferences and 125-200% UI scaling.
 
-**Acceptance** Move a panel across displays, restart and restore it. Edit two scenes independently. Typing in a field never moves an object. Test keyboard navigation and 125–200% scaling.
+- [ ] **0.10-G** Release review. Move a panel across displays, restart and restore it. Edit two scenes independently. Typing in a field never moves an object. Test keyboard navigation and 125–200% scaling.
 
 ### 0.11 · Engine modules and ECS
 
 - [ ] **0.11-1** Split a Cargo workspace into core, platform, assets, renderer, runtime, editor and tools. Keep editor dependencies out of the player.
-- [ ] **0.11-2** Evaluate bevy_ecs and glam. Map stable object IDs to entities, components and transform hierarchies. Version scene schemas and write reversible migrations.
-- [ ] **0.11-3** Add fixed and variable schedules, events, jobs, async loading, cancellation, memory tracking and resource budgets. Profile before adding custom allocators.
+- [ ] **0.11-2** *In progress* - Evaluate bevy_ecs and glam. Map stable object IDs to entities, components and transform hierarchies. Version scene schemas and write reversible migrations. [Evidence](src/lib.rs)
+  - [x] Preserve object IDs and transforms through scene serialization.
+  - [ ] Map IDs to ECS entities, implement hierarchies and test reversible schema migrations.
+- [ ] **0.11-3** *In progress* - Add fixed and variable schedules, events, jobs, async loading, cancellation, memory tracking and resource budgets. Profile before adding custom allocators. [Evidence](src/runtime.rs)
+  - [x] Run gameplay at a fixed step with interpolated display poses.
+  - [ ] Implement general scheduling, event delivery, cancellable jobs and resource budgets.
 - [ ] **0.11-4** Define plugin manifests, dependency resolution, configuration and module loading. Start with statically registered Rust plugins. Isolate reloadable code behind a versioned boundary.
 
-**Acceptance** Round-trip 0.8 scenes with identical IDs. Run a headless simulation, unload a plugin safely, cancel loads and verify no leaked handles after 100 scene changes.
+- [ ] **0.11-G** Release review. Round-trip 0.8 scenes with identical IDs. Run a headless simulation, unload a plugin safely, cancel loads and verify no leaked handles after 100 scene changes.
 
 ### 0.12 · PBR and direct lighting
 
@@ -110,37 +176,57 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.12-3** Add directional, point, spot and area lights, image-based lighting, reflection probes, dynamic and cascaded shadows, contact shadows and ambient occlusion.
 - [ ] **0.12-4** Build a Forward+ path. Prototype deferred lighting against the same test scenes and document the cost of each path.
 
-**Acceptance** Capture a material sphere grid and indoor and outdoor lighting tests. Moving lights update correctly, shadow seams stay within agreed visual tolerances and GPU times are recorded.
+- [ ] **0.12-G** Release review. Capture a material sphere grid and indoor and outdoor lighting tests. Moving lights update correctly, shadow seams stay within agreed visual tolerances and GPU times are recorded.
 
 ### 0.13 · Precise viewport editing
 
-- [ ] **0.13-1** Preserve Q move, W scale, E rotate, R reset and free flight. Add adjustable sensitivity, acceleration, orbit, camera collision and cinematic movement.
-- [ ] **0.13-2** Add top, bottom, front, back and side views, perspective and orthographic alignment, local and world space, custom pivots and planar handles.
+- [ ] **0.13-1** *In progress* - Preserve Q move, W scale, E rotate, R reset and free flight. Add adjustable sensitivity, acceleration, orbit, camera collision and cinematic movement. [Evidence](src/flight.rs)
+  - [x] Keep free flight, eye clearance and Q/W/E/R tool handling. Test input isolation.
+  - [ ] Add sensitivity controls, acceleration, orbit, general scene collision and cinematic movement.
+- [ ] **0.13-2** *In progress* - Add top, bottom, front, back and side views, perspective and orthographic alignment, local and world space, custom pivots and planar handles. [Evidence](src/ui.rs)
+  - [x] Switch between perspective and orthographic projection.
+  - [ ] Add aligned views, local coordinates, pivots and planar handles.
 - [ ] **0.13-3** Add multi-select, box and lasso selection, groups, parenting, layers, collections, locking, visibility, isolation and Alt-drag duplication.
-- [ ] **0.13-4** Add grid, angle, scale, vertex and surface snapping, alignment, wireframe, unlit, collision, normal and shader cost views.
+- [ ] **0.13-4** *In progress* - Add grid, angle, scale, vertex and surface snapping, alignment, wireframe, unlit, collision, normal and shader cost views. [Evidence](src/input.rs)
+  - [x] Snap ring rotation in 15-degree increments with Shift.
+  - [ ] Add the remaining snapping modes, alignment tools and diagnostic views.
 
-**Acceptance** Transform 100 parented objects and undo in one operation. Check picking under DPI scaling and clipped geometry. Locked and hidden objects remain unchanged.
+- [ ] **0.13-G** Release review. Transform 100 parented objects and undo in one operation. Check picking under DPI scaling and clipped geometry. Locked and hidden objects remain unchanged.
 
 ### 0.14 · Physics and controllers
 
-- [ ] **0.14-1** Evaluate Rapier 3D against the existing vehicle. Establish units, fixed stepping, interpolation, collision layers, materials, gravity, friction and restitution.
+- [ ] **0.14-1** *In progress* - Evaluate Rapier 3D against the existing vehicle. Establish units, fixed stepping, interpolation, collision layers, materials, gravity, friction and restitution. [Evidence](src/runtime.rs)
+  - [x] Test fixed-step motion interpolation, angle wrap and pause.
+  - [ ] Compare Rapier with current physics and define units, material properties and layers.
 - [ ] **0.14-2** Add static, dynamic and kinematic bodies, box, sphere, capsule, hull and mesh shapes, continuous detection, ray and shape queries.
-- [ ] **0.14-3** Build character movement, slopes, steps, triggers, joints and constraints. Add a vehicle with suspension, tire grip and braking.
+- [ ] **0.14-3** *In progress* - Build character movement, slopes, steps, triggers, joints and constraints. Add a vehicle with suspension, tire grip and braking. [Evidence](src/lib.rs)
+  - [x] Test vehicle braking and reduced off-road grip.
+  - [ ] Implement suspension, character movement, slopes, triggers and joints.
 - [ ] **0.14-4** Add collision debug drawing and a physics playground. Schedule ragdolls with skeletons and cloth, soft bodies and fracture with advanced effects.
 
-**Acceptance** Run repeatable drop, stack, tunnel, slope and braking tests at 30, 60 and 144 render FPS. Verify equivalent simulation outcomes within defined tolerances.
+- [ ] **0.14-G** Release review. Run repeatable drop, stack, tunnel, slope and braking tests at 30, 60 and 144 render FPS. Verify equivalent simulation outcomes within defined tolerances.
 
 ### 0.15 · Production asset pipeline
 
-- [ ] **0.15-1** Introduce stable UUIDs, dependency graphs, import settings, source hashes and derived data caches. Migrate content references without breaking saved scenes.
-- [ ] **0.15-2** Build folder trees, drag and drop on both platforms, tags, favorites, collections, filters, thumbnails, previews, batch edits and reference browsing.
-- [ ] **0.15-3** Implement background import, automatic reimport, duplicate detection, validation, relinking and atomic cache updates. Keep the last good asset on failure.
+- [ ] **0.15-1** *In progress* - Introduce stable UUIDs, dependency graphs, import settings, source hashes and derived data caches. Migrate content references without breaking saved scenes. [Evidence](src/assets.rs)
+  - [x] Hash source assets and check referenced assets during export.
+  - [ ] Introduce stable identifiers independent of content hashes, dependency graphs, import settings and derived caches.
+- [ ] **0.15-2** *In progress* - Build folder trees, drag and drop on both platforms, tags, favorites, collections, filters, thumbnails, previews, batch edits and reference browsing. [Evidence](src/inspect.rs)
+  - [x] Display thumbnails, filtered asset results and interactive previews. Windows supports Explorer drops.
+  - [ ] Complete cross-platform drops, folders, collections, tags, batch operations and reference browsing.
+- [ ] **0.15-3** *In progress* - Implement background import, automatic reimport, duplicate detection, validation, relinking and atomic cache updates. Keep the last good asset on failure. [Evidence](src/catalog.rs)
+  - [x] Detect changed source files and test explicit relinking.
+  - [ ] Add automatic reimport, duplicate detection and transactional last-good cache recovery.
 - [ ] **0.15-4** Run the format work packages below. Add compression, mip generation, GPU-ready texture cooking and asynchronous uploads.
-- [ ] **0.15-X1 · Static and animated assets** Harden OBJ, glTF and GLB for multiple meshes, materials, transforms and attributes. Expand FBX beyond the first mesh. Add STL and test coordinate, scale and winding conversion. Complete skeletons and animation with 0.18. **Verify** Compare known fixtures for bounds, material count, hierarchy, joints and clip duration.
+- [ ] **0.15-X1 · Static and animated assets** *In progress* - Harden OBJ, glTF and GLB for multiple meshes, materials, transforms and attributes. Expand FBX beyond the first mesh. Add STL and test coordinate, scale and winding conversion. Complete skeletons and animation with 0.18. **Verify** Compare known fixtures for bounds, material count, hierarchy, joints and clip duration. [Evidence](src/assets.rs)
+  - [x] Test OBJ UVs and relative indices, FBX arrays, indexed GLB and both STL representations.
+  - [ ] Cover full scenes, multi-mesh materials, rigging, clip import and coordinate conversion.
 - [ ] **0.15-X2 · Scene interchange** Add USD and USDZ composition and Alembic geometry caches. Spike library licensing and platform support before choosing a Rust implementation or an explicitly approved separate converter. **Verify** Document the supported subset and reject unsupported data explicitly. Validate nested transforms and animated samples.
-- [ ] **0.15-X3 · Textures and media** Test PNG, JPG, TGA, EXR, HDR, DDS, KTX2 and TIFF for color space, alpha, mipmaps and precision. Register WAV, OGG, FLAC, MP4, WebM, TTF and OTF. Finish playback in 0.22 and 0.25. **Verify** Round-trip a fixture per format to the player. Check duration, glyph coverage or image reference as appropriate.
+- [ ] **0.15-X3 · Textures and media** *In progress* - Test PNG, JPG, TGA, EXR, HDR, DDS, KTX2 and TIFF for color space, alpha, mipmaps and precision. Register WAV, OGG, FLAC, MP4, WebM, TTF and OTF. Finish playback in 0.22 and 0.25. **Verify** Round-trip a fixture per format to the player. Check duration, glyph coverage or image reference as appropriate. [Evidence](src/assets.rs)
+  - [x] Test PNG validation, BMP rows, TGA decoding and baseline JPEG.
+  - [ ] Complete high-dynamic-range, compressed texture, audio, video and font fixtures.
 
-**Acceptance** Import a 1,000-asset fixture, rename a folder, reimport one texture and rebuild from an empty cache. Verify only dependents change and invalid files produce actionable diagnostics.
+- [ ] **0.15-G** Release review. Import a 1,000-asset fixture, rename a folder, reimport one texture and rebuild from an empty cache. Verify only dependents change and invalid files produce actionable diagnostics.
 
 ### 0.16 · Material graph
 
@@ -149,7 +235,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.16-3** Implement UV transforms, procedural textures, noise, layers, decals, terrain blending, water, parallax, displacement and custom shader nodes.
 - [ ] **0.16-4** Add refraction, subsurface scattering, clear coat and anisotropy with quality tiers. Measure variant counts and cache compilation results.
 
-**Acceptance** Author wet asphalt, painted metal, glass and foliage in the graph. Reopen, edit and export them. A broken graph must leave the previous preview usable.
+- [ ] **0.16-G** Release review. Author wet asphalt, painted metal, glass and foliage in the graph. Reopen, edit and export them. A broken graph must leave the previous preview usable.
 
 ### 0.17 · Gameplay programming and visual scripts
 
@@ -158,7 +244,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.17-3** Implement validation, compilation, script bindings, execution limits, hot reload, breakpoints, variable watches and execution highlighting.
 - [ ] **0.17-4** Build a pickup and moving gate twice, once in Rust and once in a graph. Expose both through the same component interface.
 
-**Acceptance** Replay the same inputs through both versions. Verify equivalent events and state. A runaway graph stops with a diagnostic and an unsaved scene survives reload.
+- [ ] **0.17-G** Release review. Replay the same inputs through both versions. Verify equivalent events and state. A runaway graph stops with a diagnostic and an unsaved scene survives reload.
 
 ### 0.18 · Characters and animation
 
@@ -167,26 +253,30 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.18-3** Add retargeting, control rigs, procedural animation, foot placement, full-body IK, facial animation and physics ragdolls.
 - [ ] **0.18-4** Build a motion matching database, query visualization and performance controls. Compare with the state machine fallback.
 
-**Acceptance** Retarget a walk and run set to two skeletons. Validate feet on stairs, ragdoll recovery, facial playback, event timing and packaged performance.
+- [ ] **0.18-G** Release review. Retarget a walk and run set to two skeletons. Validate feet on stairs, ragdoll recovery, facial playback, event timing and packaged performance.
 
 ### 0.19 · Open worlds and landscapes
 
 - [ ] **0.19-1** Implement world partition cells, sublevels, layers, streaming volumes, async load and unload, persistence, map editor and regional budgets.
-- [ ] **0.19-2** Add large coordinates and origin shifting. Keep physics, audio hooks, navigation, saves and editor selection aligned across cell transitions.
+- [ ] **0.19-2** *In progress* - Add large coordinates and origin shifting. Keep physics, audio hooks, navigation, saves and editor selection aligned across cell transitions. [Evidence](src/lib.rs)
+  - [x] Test large-coordinate tile crossings and regeneration of streamed buildings.
+  - [ ] Verify origin shifts across persistent entities, audio, navigation, physics and saved scenes.
 - [ ] **0.19-3** Build terrain creation, heightmap import, sculpt, raise, lower, smooth, flatten, erosion, texture paint, LOD, procedural mountains, valleys, caves and biomes.
 - [ ] **0.19-4** Add foliage painting, procedural forests, grass, wind, road and river splines, lakes, ocean, water reflections, procedural buildings, cities and seeded generation graphs.
 
-**Acceptance** Drive a 10 km route twice, teleport and return. Verify no lost edits or visible seams, bounded resident memory and persistent state after unloading and restarting.
+- [ ] **0.19-G** Release review. Drive a 10 km route twice, teleport and return. Verify no lost edits or visible seams, bounded resident memory and persistent state after unloading and restarting.
 
 ### 0.20 · Playable game and editor testing
 
-- [ ] **0.20-1** Extend Play with selected viewport, separate window, standalone, simulate, possess and eject. Preserve Play Here, pause, restart and step.
+- [ ] **0.20-1** *In progress* - Extend Play with selected viewport, separate window, standalone, simulate, possess and eject. Preserve Play Here, pause, restart and step. [Evidence](src/main.rs)
+  - [x] Run Play Here, pause, single step, restart, stop and editor restoration. Launch a packaged player.
+  - [ ] Add selectable viewports, separate preview windows, simulation-only mode and possession controls.
 - [ ] **0.20-2** Add live inspection, simulation speed, controlled application of selected changes with undo, recording, replay and gameplay overlays.
 - [ ] **0.20-3** Implement save migrations, inventory, quests, interactions and dialogue. Build gameplay templates using Rust and visual scripts.
 - [ ] **0.20-4** Create the in-game UI designer and controller workflow described below. Add resolution previews and gamepad tests.
 - [ ] **0.20-X4 · In-game UI** Implement drag-and-drop widgets, text fields, buttons, images, progress bars, sliders, scroll views, menus, HUDs, anchors, margins, responsive layout, animation, data binding and world-space UI. Add controller focus, localization and accessibility options. **Verify** Finish a mission with controller only. Test large text, remapping, long translations and three aspect ratios.
 
-**Acceptance** Complete a small driving and on-foot mission, save halfway, reload and finish in editor and standalone. Stop restores the original scene unless a reviewed change was applied.
+- [ ] **0.20-G** Release review. Complete a small driving and on-foot mission, save halfway, reload and finish in editor and standalone. Stop restores the original scene unless a reviewed change was applied.
 
 ### 0.21 · Scalable rendering, atmosphere and VFX
 
@@ -198,7 +288,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.21-X6 · Post-processing** Implement bloom, motion blur, depth of field, color grading, LUTs, lens flare, grain, vignette and automatic exposure. Compare FXAA, TAA and MSAA on compatible paths. Evaluate FSR and DLSS with license, device and Rust integration checks. **Verify** Capture temporal ghosting, static detail, GPU time and input latency. Keep native resolution available.
 - [ ] **0.21-X7 · Effects** Build CPU and GPU emitters, a VFX node editor, particle collision, vector fields, trails, volumetric effects, particle LOD and profiler. Ship fire, smoke, spark, rain, snow, dust, splash and lightning examples. **Verify** Stress overlapping emitters and enforce budgets. Verify effect cleanup after a world cell unload.
 
-**Acceptance** Publish GPU captures, peak VRAM and quality comparisons for each tier. No missing geometry during rapid motion, no forced hardware-only effects on unsupported devices.
+- [ ] **0.21-G** Release review. Publish GPU captures, peak VRAM and quality comparisons for each tier. No missing geometry during rapid motion, no forced hardware-only effects on unsupported devices.
 
 ### 0.22 · Spatial audio
 
@@ -207,7 +297,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.22-3** Create an audio graph editor and voice budget profiler. Prepare microphone permission, mute and routing interfaces for multiplayer voice.
 - [ ] **0.22-4** Author engine sounds, passing traffic, indoor ambience and mission music. Stream audio as cells load and unload.
 
-**Acceptance** Drive through a tunnel, switch output devices, pause and resume. Verify positional transitions, memory release and no buffer underruns in the test run.
+- [ ] **0.22-G** Release review. Drive through a tunnel, switch output devices, pause and resume. Verify positional transitions, memory release and no buffer underruns in the test run.
 
 ### 0.23 · Navigation and AI
 
@@ -216,7 +306,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.23-3** Implement pedestrians, crowds, traffic, vehicle routes and distance-based simulation with update budgets.
 - [ ] **0.23-4** Add a reproducible rush-hour route through streamed city cells. Record stuck agents, route failures and CPU cost.
 
-**Acceptance** Block a road, unload a cell and reload it. Agents reroute or wait safely. Report simulation cost at 10, 100 and 1,000 agents.
+- [ ] **0.23-G** Release review. Block a road, unload a cell and reload it. Agents reroute or wait safely. Report simulation cost at 10, 100 and 1,000 agents.
 
 ### 0.24 · Multiplayer
 
@@ -225,7 +315,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.24-3** Add prediction, reconciliation, interpolation, lag compensation, disconnect recovery, voice chat and a network profiler.
 - [ ] **0.24-4** Build multiple local clients, multiplayer preview and a sandbox template. Script latency, loss and join-in-progress tests.
 
-**Acceptance** Two clients complete a shared pickup race at 100 ms round trip and 2% packet loss. Verify one award per pickup, convergence, reconnect and server logs.
+- [ ] **0.24-G** Release review. Two clients complete a shared pickup race at 100 ms round trip and 2% packet loss. Verify one award per pickup, convergence, reconnect and server logs.
 
 ### 0.25 · Cinematics and export
 
@@ -234,26 +324,32 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.25-3** Implement fixed-time offline rendering, high-resolution screenshots, image sequences and video export with an approved encoder.
 - [ ] **0.25-4** Produce a 30-second City Run trailer and replay it in the packaged game.
 
-**Acceptance** Export exactly 720 frames at 24 FPS. Verify cut positions, audio sync within one frame, cancellation and reproducible resumption.
+- [ ] **0.25-G** Release review. Export exactly 720 frames at 24 FPS. Verify cut positions, audio sync within one frame, cancellation and reproducible resumption.
 
 ### 0.26 · Distribution and collaboration
 
 - [ ] **0.26-1** Build launcher, recent projects, project browser, creation wizard, engine version selection, migration dry runs and automatic backup recovery.
 - [ ] **0.26-2** Complete Git and Perforce integration, asset locking, conflict reports and team workflows. Test two users editing shared content.
-- [ ] **0.26-3** Implement dependency-based cooking, compression, incremental builds, packages, patches, installers and logs for debug, development, shipping and headless profiles.
+- [ ] **0.26-3** *In progress* - Implement dependency-based cooking, compression, incremental builds, packages, patches, installers and logs for debug, development, shipping and headless profiles. [Evidence](src/package.rs)
+  - [x] Export referenced assets into a standalone player. Reject stale dependencies.
+  - [ ] Implement cooking, compression, build profiles, incremental packages, installers and patches.
 - [ ] **0.26-4** Complete the template suite below. Automate clean Windows and Linux builds, install, update and rollback with CI.
 - [ ] **0.26-X8 · Templates** Build Empty 3D, first-person controller, third-person adventure, racing, open-world exploration, survival, platformer, RPG, multiplayer sandbox, city builder, physics playground, architectural visualization and cinematic projects incrementally as their dependencies land. **Verify** Create each from the wizard, run its defining interaction, package it and open the result on a clean machine.
 
-**Acceptance** On fresh machines without the editor or Rust toolchain, install a game, apply a patch, load an older save, roll back and launch again.
+- [ ] **0.26-G** Release review. On fresh machines without the editor or Rust toolchain, install a game, apply a patch, load an older save, roll back and launch again.
 
 ### 0.27 · Performance and reliability
 
 - [ ] **0.27-1** Complete thread timelines, draw and triangle counts, CPU and GPU utilization where exposed, RAM, VRAM, asset IO, shader compile monitoring and frame captures.
-- [ ] **0.27-2** Report frame times, p50, p95, p99, 1% and 0.1% lows, bottlenecks and regressions. Integrate tracing, Tracy or Puffin and Criterion as justified by measurements.
-- [ ] **0.27-3** Run automated soak, crash recovery, out-of-memory, corrupted asset, interrupted save and migration tests. Fix blockers and rerun the full platform matrix.
+- [ ] **0.27-2** *In progress* - Report frame times, p50, p95, p99, 1% and 0.1% lows, bottlenecks and regressions. Integrate tracing, Tracy or Puffin and Criterion as justified by measurements. [Evidence](src/performance.rs)
+  - [x] Record median and p95 render times and adaptive-scale hysteresis.
+  - [ ] Add low-percentile FPS, p99, bottleneck attribution and automated regression comparison.
+- [ ] **0.27-3** *In progress* - Run automated soak, crash recovery, out-of-memory, corrupted asset, interrupted save and migration tests. Fix blockers and rerun the full platform matrix. [Evidence](src/soak.rs)
+  - [x] Run the short soak and malformed asset tests.
+  - [ ] Exercise eight-hour sessions, interrupted saves, memory pressure, recovery and migration failures on both platforms.
 - [ ] **0.27-4** Have a second developer build a game from documentation alone. Track every manual workaround and close documentation gaps.
 
-**Acceptance** Pass an eight-hour editor and player soak on each target platform, 100 play-stop cycles and the agreed performance and memory budgets. Archive evidence and all residual risks.
+- [ ] **0.27-G** Release review. Pass an eight-hour editor and player soak on each target platform, 100 play-stop cycles and the agreed performance and memory budgets. Archive evidence and all residual risks.
 
 ### 1.0 · Production qualification
 
@@ -262,7 +358,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **1.0-3** Build release candidates from a clean checkout. Validate the reference game and an independently authored second project on both operating systems.
 - [ ] **1.0-4** Review outstanding bugs, profiling reports, recovery evidence, accessibility and platform coverage. Assign owners and dates to accepted minor issues.
 
-**Acceptance** Release only after every required work package is accepted, with zero open data-loss or release-blocking defects. Describe the workloads actually qualified and avoid a universal AAA claim.
+- [ ] **1.0-G** Release review. Release only after every required work package is accepted, with zero open data-loss or release-blocking defects. Describe the workloads actually qualified and avoid a universal AAA claim.
 
 ## Engineering decisions and risk controls
 

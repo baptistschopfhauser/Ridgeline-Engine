@@ -1,0 +1,65 @@
+Ridgeline 0.8.1 RC1 | Windows audit, December 12, 2026 | source 14f7a1a
+Formatting, strict Clippy and frozen release build passed.
+RIDGELINE_TEST_COPY enabled. Separate copied project validated, exported and player smoke-tested. Source hashes unchanged.
+Local checks only. Hosted CI and Linux not verified.
+
+Windows-11-10.0.26300-SP0
+fixed 1480x720, 1 warmup + 64 samples, deterministic geometry, camera yaw 0.30..0.60, no RNG
+buffer bytes 12787200 asset bytes 265024
+26 objects 100% median 6.88 ms p95 7.90 ms
+buffer bytes 12787200 asset bytes 265024
+26 objects 75% median 4.02 ms p95 4.88 ms
+buffer bytes 12787200 asset bytes 265024
+260 objects 100% median 9.46 ms p95 11.01 ms
+buffer bytes 12787200 asset bytes 265024
+260 objects 75% median 7.18 ms p95 11.34 ms
+
+test assets::tests::bmp_rows_and_png_crc ... ok
+test assets::tests::both_stl_formats ... ok
+test assets::tests::fbx_arrays ... ok
+test assets::tests::obj_relative_indices_and_uv ... ok
+test assets::tests::truncated_files_fail_cleanly ... ok
+test assets::tga_rle_origin ... ok
+test collision::car_length_and_side_differ ... ok
+test collision::grid_matches_full_scan ... ok
+test glb::indexed_glb_uv ... ok
+test jpeg::baseline_jpeg_subsampled ... ok
+test racing::tests::checkpoints_reject_reverse_motion_and_off_track_entries ... ok
+test racing::tests::completes_three_laps_with_an_actual_driving_line ... ok
+test render::ground::road_reaches_horizon_from_both_directions ... ok
+test render::ground::side_on_road_edges_are_safe ... ok
+test render::tests::clip_near_preserves_uv ... ok
+test render::tests::viewport_and_selection_survive_zoom ... ok
+test runtime::interpolated_motion_wraps_and_pauses ... ok
+test runtime::tests::free_camera_and_behaviors ... ok
+test runtime::tests::pickups_do_not_mutate_source ... ok
+test tests::braking_and_low_grip_change_vehicle_speed ... ok
+test tests::collision_works_at_both_distances ... ok
+test tests::scene_round_trip_preserves_ids_and_transforms ... ok
+test tests::streamed_buildings_block_vehicle_and_regenerate_when_revisited ... ok
+test tests::tile_crossings_keep_ground_contact_at_earth_scale ... ok
+test active_frame_limits ... ok
+test baseline::baseline_scenes ... ok
+test baseline::copied_project_round_trip ... ok
+test catalog::explicit_relink_after_source_change ... ok
+test city_play_here_and_restore ... ok
+test edit_and_play ... ok
+test flight::diving_stops_at_eye_clearance ... ok
+test flight::flight_preserves_eye_and_scene ... ok
+test input::tests::handle_drags_form_one_undo_step ... ok
+test input::tests::shortcuts_keep_play_and_text_separate ... ok
+test launch::copied_exe_is_portable ... ok
+test measure ... ok
+test measure_editor ... ok
+test native_window ... ok
+test nearer_surface_wins_regardless_of_order ... ok
+test performance::adaptive_limits_and_hysteresis ... ok
+test picking_drag_and_numeric_input ... ok
+test platform::editor_snapshot ... ok
+test roundtrip ... ok
+test scene_to_player ... ok
+test soak::soak ... ok
+test viewport::scaled_selection_after_resize ... ok
+test workspace::command_input_isolated ... ok
+test workspace::layout_resize_and_restore ... ok
+test src\lib.rs - (line 4) ... ok
