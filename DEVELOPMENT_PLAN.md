@@ -1,38 +1,61 @@
-# OpenWorld Studio | Development plan
+# Ridgeline Engine development plan
 
-**Starting point** 0.8.0 · Native Rust · Windows and Linux · December 2026
+**12 December 2026 | 0.8.1 RC1 | Native Rust | Windows and Linux**
 
-**First delivery** A copy of City Run that loads, edits, plays and exports on the GPU without changing existing projects. Keep the CPU backend available until parity is demonstrated.
+**Next action (0.8.1-2)** — Check [Native checks](https://github.com/baptistschopfhauser/Ridgeline-Engine/actions/workflows/native.yml) on the same commit for Windows and Ubuntu. If there is no run, dispatch the workflow on main. Record the run URL and download both reports.
 
-## How to run this plan
+[Backlog](DEVELOPMENT_BACKLOG.csv) · [Test instructions](CHECKPOINT.md) · [Recovery](BASELINE.md) · [CPU measurements](benchmarks/windows-rc1.txt)
 
-Use DEVELOPMENT_BACKLOG.csv as the working queue. IDs stay stable. Start at 0.8.1-1. Pick one task at a time, split large items into reviewable changes and record an owner, test evidence and the result. Each milestone ends with an acceptance row. Complete all preceding work in that milestone before requesting acceptance. Cross-version follow-ups have their own final checks below. Keep unfinished capabilities visible until those checks pass.
+## Release status
 
-Treat the version numbers as sequencing labels. This is a multi-year scope. Estimate the next two milestones after the first measurements and revise after each acceptance review. No team size, hardware inventory or shipping date has been assumed.
+| Milestone | Verified work | What still blocks acceptance |
+| --- | --- | --- |
+| 0.8.1 — Reliability | Restored the 0.8 baseline, built offline and passed 49 Windows checks, including a private scene copy and standalone startup. | Hosted CI results, native Linux testing and matching interactive checks on both systems. |
+| 0.9 — GPU rendering | The CPU backend accepts scene snapshots and reports timings. Scaled picking and resize tests pass. | Native GPU presentation, DX12 and Vulkan, backend selection, visual parity and recovery tests. |
+| 0.10 — Workspace | Ctrl+P searches commands and objects. F11 expands the viewport. Two panel dimensions persist. | Docking, independent views, scene tabs, monitor changes, keyboard and DPI testing. |
 
-## What already exists
+Git records v0.8.0 at b91941f, RC1 work at 12ed03f and the README at b155481. The local origin/main reference pointed to b155481 at review time.
 
-The project contains native Windows and Linux front ends, CPU rasterization, selection and transform tools, a free camera, content browsing, limited OBJ/FBX/GLB import, scene backups, packaging and a fixed-step runtime. F5, Play Here, pause, restart and stepping already exist. Preserve these behaviors. Previous Linux checks did not establish runtime parity. The current FPS readout is a window draw rate and the CPU figure covers only part of a frame.
+## Next sprint — qualify 0.8.1
 
-## First ten work sessions
+| Order | Work | Evidence to keep |
+| --- | --- | --- |
+| 1 | Review both CI jobs. Reproduce the first failing command locally if either fails. | Commit SHA, run URL, logs, benchmark report and packaged sample per OS. |
+| 2 | On Windows and a real Linux desktop, open separate copies of the 0.8 scene. Move an object, undo, save, reopen, press F5 and Esc, export and launch the player. | OS, toolchain, before and after transforms, captures and player exit status. Keep private assets and logs out of Git. |
+| 3 | Run the Demo and City Run camera paths at 100% and 75%. Compare against the RC1 report below. | CPU, GPU, driver, resolution, scale, median, p95 and memory. Record changes in hardware before comparing results. |
+| 4 | Verify the Monday hardware job has trusted runners and an interactive display. | Runner labels, schedule and run link. The existing job measures the CPU backend even on a GPU host. |
+| 5 | Review 0.8.1-G. Fix regressions and repeat failed checks before tagging. | Record the decision, owner and evidence in the backlog. Leave the gate blocked if evidence is missing. |
 
-Each session is an ordered work block. Carry unfinished work forward before starting its dependent block.
+## Windows RC1 reference
 
-1. Copy the project and user assets to a recoverable location. Verify the copy opens. Establish source control and exclude generated builds and private project data.
-2. Run the existing release suite and save failures, toolchain versions and environment details. Add Windows and Linux runners.
-3. Save reference images and expected object IDs from the same camera transforms. Check scene serialization, selection, undo and Play Here restoration.
-4. Benchmark fixed-resolution Demo and City Run with a repeatable camera path. Record OS, CPU, GPU, drivers, display refresh and power mode. Close 0.8.1 only with both native reports.
-5. Extract an immutable render input from src/ui.rs. Put src/render.rs and src/ground.rs behind a CPU adapter. Separate ID picking from pixel ownership.
-6. Prototype a native GPU surface in the editor and player. Test resize, minimize, DPI changes, adapter selection and graceful initialization failure.
-7. Render one textured mesh with correct depth, transforms and camera projection. Verify orientation and UVs against the CPU fixture.
-8. Add shared GPU buffers, texture caching, instancing, ground, road, shadows and the demo objects. Measure upload cost separately from drawing.
-9. Restore object selection, gizmos and Play mode. Handle delayed GPU picks using frame and entity IDs. Discard stale results after scene changes.
-10. Compare both backends. Record GPU timestamps, shader compilation, frame pacing and failure recovery. Complete remaining 0.9 tasks before making GPU the default.
+The benchmark renders at 1480 × 720 before scaling. It uses one warmup, 64 samples and a repeatable camera path. These times exclude window presentation and cannot establish displayed FPS.
+
+| Scene | Scale | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Demo, 26 objects | 100% | 9.33 ms | 9.96 ms |
+| Demo, 26 objects | 75% | 5.29 ms | 5.91 ms |
+| City Run, 260 objects | 100% | 12.67 ms | 15.43 ms |
+| City Run, 260 objects | 75% | 7.37 ms | 8.39 ms |
+
+## After acceptance — first GPU delivery
+
+1. Decouple presentation from the CPU pixel array. Keep an explicit CPU recovery option and verify that it still opens existing scenes.
+2. On a connected branch, resolve wgpu and a native surface prototype. Record adapter names, features and failure diagnostics on Windows DX12 and Linux Vulkan.
+3. Render a textured mesh with depth, then the road and the complete demo. Compare UV orientation, camera projections and selection IDs with CPU captures.
+4. Test resize, minimize, DPI changes, stale picks after a scene switch, shader reload and device loss. Run City Run in both editor and player.
+5. Compare frame times and memory at fixed resolution. Keep the CPU renderer as default until the 0.9 acceptance review. Use the same scene fixtures for the 0.10 docking prototype.
+
+## Reading the backlog
+
+The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 3 rows are done, 5 are in progress, 2 are blocked and 103 are planned. Work packages vary in size, so row counts do not measure percentage completion.
+
+The CSV is the working queue. Maintain stable IDs and update status, evidence and notes together. Independent checks and prototypes can proceed early. Close a milestone only after all its dependencies and its separate acceptance review pass.
 
 ### Baseline commands from the project root
 
 ```sh
 rustc -Vv
+cargo fetch --locked
 cargo fmt --all -- --check
 cargo clippy --all-targets --frozen -- -D warnings
 cargo test --release --frozen -- --include-ignored
@@ -40,23 +63,23 @@ cargo test --release --frozen measure_editor -- --ignored --nocapture
 cargo build --release --frozen
 ```
 
-Run native window tests in a graphical session. Use the existing offline bundle or populate the dependency cache first. Run performance tests separately from other tests and builds. Run the resulting native executable with --smoke, then exercise a real visible window.
+Skip the fetch step when using the vendored offline archive. Run native window tests in a graphical session. Use the existing offline bundle or populate the dependency cache first. Run performance tests separately from other tests and builds. Run the resulting native executable with --smoke, then exercise a real visible window.
 
 ## Milestones
 
 ### 0.8.1 · Protect the working editor
 
-- [ ] **0.8.1-1** Freeze a copy of 0.8 and create a Git baseline. Back up projects and assets separately. Record the Rust toolchain, lockfile, release build and offline dependency procedure.
-- [ ] **0.8.1-2** Add Windows and Linux CI for formatting, Clippy, tests, native startup and standalone packaging. Run Linux on X11 or XWayland and schedule physical GPU tests.
-- [ ] **0.8.1-3** Create fixtures for Blank, Demo, City Run, a user scene copy, malformed imports and missing assets. Record selected IDs, transforms, thumbnails and expected save data.
-- [ ] **0.8.1-4** Record repeatable camera paths, fixed seeds and benchmark settings. Add crash logs, memory counters and a benchmark report to CI.
+- [x] **0.8.1-1** Freeze a copy of 0.8 and create a Git baseline. Back up projects and assets separately. Record the Rust toolchain, lockfile, release build and offline dependency procedure.
+- [ ] **0.8.1-2** *In progress* — Add Windows and Linux CI for formatting, Clippy, tests, native startup and standalone packaging. Run Linux on X11 or XWayland and schedule physical GPU tests.
+- [x] **0.8.1-3** Create fixtures for Blank, Demo, City Run, a user scene copy, malformed imports and missing assets. Record selected IDs, transforms, thumbnails and expected save data.
+- [x] **0.8.1-4** Record repeatable camera paths, fixed seeds and benchmark settings. Add crash logs, memory counters and a benchmark report to CI.
 
 **Acceptance** Both native builds load a copied 0.8 project. Save, reopen, undo, F5, Esc and exported player pass without touching the original. Store baseline captures.
 
 ### 0.9 · GPU viewport and player
 
-- [ ] **0.9-1** Define a renderer interface with scene snapshots, camera, resize, picking and timing. Keep the CPU renderer selectable for comparison and recovery.
-- [ ] **0.9-2** Prototype wgpu and WGSL on native windows. Prove DirectX 12 on Windows and Vulkan on Linux. Test winit before replacing platform event loops.
+- [ ] **0.9-1** *In progress* — Define a renderer interface with scene snapshots, camera, resize, picking and timing. Keep the CPU renderer selectable for comparison and recovery.
+- [ ] **0.9-2** *Blocked* — Prototype wgpu and WGSL on native windows. Prove DirectX 12 on Windows and Vulkan on Linux. Test winit before replacing platform event loops.
 - [ ] **0.9-3** Implement vertex and index buffers, depth testing, texture sampling, camera uniforms, ground, road, selection IDs, outlines and gizmo overlays.
 - [ ] **0.9-4** Add GPU resource ownership, asynchronous staging, shader cache and hot reload. Introduce a render graph, compute pass, GPU timestamps and device recovery.
 
@@ -65,9 +88,9 @@ Run native window tests in a graphical session. Use the existing offline bundle 
 ### 0.10 · Native editor workspace
 
 - [ ] **0.10-1** Prototype egui and docking against the GPU viewport. Validate input capture, text editing, high DPI and multiple monitors before committing.
-- [ ] **0.10-2** Build dockable, resizable and floating Outliner, Inspector, Content Browser, Console, Timeline shell and viewport panels. Persist and reset workspaces.
-- [ ] **0.10-3** Add tabs for multiple scenes and viewports, fullscreen, command palette, global search, key bindings, context menus, tooltips and notifications.
-- [ ] **0.10-4** Design original branding, icons, splash and loading progress, light and dark themes, UI scaling, preferences and project settings.
+- [ ] **0.10-2** *In progress* — Build dockable, resizable and floating Outliner, Inspector, Content Browser, Console, Timeline shell and viewport panels. Persist and reset workspaces.
+- [ ] **0.10-3** *In progress* — Add tabs for multiple scenes and viewports, fullscreen, command palette, global search, key bindings, context menus, tooltips and notifications.
+- [ ] **0.10-4** *In progress* — Design original branding, icons, splash and loading progress, light and dark themes, UI scaling, preferences and project settings.
 
 **Acceptance** Move a panel across displays, restart and restore it. Edit two scenes independently. Typing in a field never moves an object. Test keyboard navigation and 125–200% scaling.
 
