@@ -18,6 +18,7 @@ impl Tool {
 pub enum Field {
     Find,
     Command,
+    Wiring,
     Tint,
     Snapshot,
     Name,
@@ -71,7 +72,9 @@ impl Studio {
                 }
                 return;
             }
-            _ if !c.is_control() && self.text.len() < 96 => self.text.push(c),
+            _ if !c.is_control() && self.text.len() < if f == Field::Wiring { 512 } else { 96 } => {
+                self.text.push(c)
+            }
             _ => return,
         }
         self.command_row = 0;
@@ -149,6 +152,9 @@ impl Studio {
     }
     pub fn begin_drag(&mut self, x: i32, y: i32, axis: Option<usize>) {
         if let Some(o) = self.scene.objects.get(self.sel) {
+            if o.surface.locked || o.surface.hidden {
+                return;
+            }
             self.drag = Some(Drag {
                 x,
                 y,

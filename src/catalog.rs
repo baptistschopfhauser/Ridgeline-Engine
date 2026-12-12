@@ -45,7 +45,11 @@ impl Catalog {
         self.missing.clear();
         self.error = 0;
         for o in &scene.objects {
-            for (id, model) in [(&o.asset, true), (&o.texture, false)] {
+            for (id, model) in [
+                (&o.asset, true),
+                (&o.texture, false),
+                (&o.surface.normal, false),
+            ] {
                 if let Some(id) = id
                     && lib.get(id).is_none()
                 {
@@ -53,7 +57,7 @@ impl Catalog {
                     let candidate = label.and_then(|name| {
                         lib.items.iter().find(|it| {
                             normalize(&it.name) == *name
-                                && matches!(it.data, Data::Model(_)) == model
+                                && matches!(*it.data, Data::Model(_)) == model
                         })
                     });
                     if let Some(item) = candidate {
@@ -68,7 +72,10 @@ impl Catalog {
     }
     pub fn relink(&self, scene: &mut Scene) {
         for o in &mut scene.objects {
-            for id in [&mut o.asset, &mut o.texture].into_iter().flatten() {
+            for id in [&mut o.asset, &mut o.texture, &mut o.surface.normal]
+                .into_iter()
+                .flatten()
+            {
                 if let Some(new) = self.replacements.get(id) {
                     id.clone_from(new)
                 }
@@ -123,4 +130,39 @@ fn explicit_relink_after_source_change() {
     catalog.relink(&mut scene);
     assert_eq!(scene.objects[0].asset.as_ref(), Some(&b.items[0].id));
     fs::remove_dir_all(&p).unwrap()
+}
+
+#[test]
+fn texture_dependency_relink() {
+    let root = std::env::temp_dir().join(format!("ridge-texture-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let mut b = vec![0u8; 18];
+    b[2] = 2;
+    b[12] = 1;
+    b[14] = 1;
+    b[16] = 24;
+    b.extend([0, 0, 40]);
+    let path = root.join("brick.tga");
+    fs::write(&path, &b).unwrap();
+    let first = Library::scan(&root);
+    let mut s = Scene {
+        version: 3,
+        ..Default::default()
+    };
+    s.objects[0].texture = Some(first.items[0].id.clone());
+    s.objects[1].surface.normal = Some(first.items[0].id.clone());
+    let original = s.clone();
+    let mut cat = Catalog::default();
+    cat.update(&first).unwrap();
+    b[20] = 128;
+    fs::write(&path, &b).unwrap();
+    let updated = Library::rescan(&root, || false, first.items);
+    cat.update(&updated).unwrap();
+    cat.resolve(&updated, &s);
+    cat.relink(&mut s);
+    assert_eq!(s.objects[2], original.objects[2]);
+    assert_ne!(s.objects[0].texture, original.objects[0].texture);
+    assert_eq!(s.objects[1].surface.normal, s.objects[0].texture);
+    assert_eq!(package::dependencies(&s, &updated).unwrap().len(), 1);
+    fs::remove_dir_all(root).unwrap();
 }

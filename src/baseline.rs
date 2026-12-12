@@ -11,7 +11,7 @@ fn baseline_scenes() {
     for it in &lib.items {
         assert_eq!(it.preview.len(), render::THUMB.pow(2));
         let mut hash = Sha256::new();
-        for p in &it.preview {
+        for p in it.preview.iter() {
             hash.update(p.to_le_bytes());
         }
         thumbs.push((it.name.clone(), format!("{:x}", hash.finalize())));
@@ -92,7 +92,11 @@ fn gpu_demo_parity() {
         assert!(std::env::var_os("RIDGELINE_REQUIRE_GPU").is_none());
         return;
     }
-    for scene in [levels::demo(&lib), levels::district(&lib)] {
+    for scene in [
+        levels::demo(&lib),
+        levels::district(&lib),
+        openworld_engine::bay::scene(),
+    ] {
         let rt = Runtime::new(&scene);
         for play in [false, true] {
             let mut times = [Vec::new(), Vec::new()];
@@ -376,6 +380,30 @@ fn graph_roundtrip_undo_and_invalid_edit() {
         let decoded: Scene =
             serde_json::from_slice(&serde_json::to_vec(&a.scene).unwrap()).unwrap();
         assert_eq!(decoded, original);
+        let mut reopened = Studio::new(decoded);
+        reopened.act(Action::GraphEdit(4));
+        let decoded = reopened.scene.clone();
+        assert_ne!(decoded, original);
+        let preview = decoded.objects[0]
+            .surface
+            .graph
+            .as_ref()
+            .unwrap()
+            .bake()
+            .unwrap();
+        reopened.act(Action::GraphEdit(8));
+        assert!(reopened.status.contains("Node"));
+        assert_eq!(
+            preview.rgb,
+            reopened.scene.objects[0]
+                .surface
+                .graph
+                .as_ref()
+                .unwrap()
+                .bake()
+                .unwrap()
+                .rgb
+        );
         decoded.validate().unwrap();
         let dir = Path::new("target/graph-export");
         fs::create_dir_all(dir).unwrap();
@@ -388,7 +416,7 @@ fn graph_roundtrip_undo_and_invalid_edit() {
                 .as_nanos()
         ));
         package::export(&decoded, &a.lib, &root, &std::env::current_exe().unwrap()).unwrap();
-        assert_eq!(load(root.join(PATH).to_str().unwrap()).unwrap(), original);
+        assert_eq!(load(root.join(PATH).to_str().unwrap()).unwrap(), decoded);
         fs::remove_dir_all(root).unwrap();
     }
 }
@@ -430,4 +458,153 @@ fn failed_refresh_keeps_valid_library() {
         std::thread::yield_now();
     }
     assert!(a.lib.get(&id).is_some());
+}
+
+#[test]
+fn protected_group_edits() {
+    use Action::*;
+    let mut a = Studio::new(Scene::default());
+    a.act(Mark);
+    a.act(Select(1));
+    a.act(LockObject);
+    a.act(Mark);
+    let locked = a.scene.objects[1].clone();
+    a.act(Delete);
+    assert_eq!(a.scene.objects[1], locked);
+    a.begin_drag(2, 2, None);
+    assert!(a.drag.is_none());
+    a.act(Select(2));
+    let old = a.scene.clone();
+    a.act(Edit(0, 1.));
+    assert_ne!(a.scene.objects[0], old.objects[0]);
+    assert_ne!(a.scene.objects[2], old.objects[2]);
+    assert_eq!(a.scene.objects[1], locked);
+    a.act(Undo);
+    assert_eq!(a.scene, old);
+    a.act(Align(2));
+    assert_eq!(
+        a.scene.objects[0].position[2],
+        a.scene.objects[2].position[2]
+    );
+    a.act(ClearMarks);
+    a.act(Isolate);
+    assert!(a.scene.objects[0].surface.hidden);
+    a.act(Select(0));
+    let before = a.scene.clone();
+    a.act(Delete);
+    assert_eq!(a.scene, before);
+    a.act(ShowAll);
+    assert!(!a.scene.objects[0].surface.hidden);
+}
+#[test]
+fn incremental_assets() {
+    let root = std::env::temp_dir().join(format!("ridge-cache-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3";
+    fs::write(root.join("a.obj"), obj).unwrap();
+    let first = Library::scan(&root);
+    fs::rename(root.join("a.obj"), root.join("b.obj")).unwrap();
+    fs::write(root.join("c.obj"), obj).unwrap();
+    let next = Library::rescan(&root, || false, first.items.clone());
+    assert_eq!((next.reused, next.duplicates), (1, 1));
+    assert!(std::sync::Arc::ptr_eq(
+        &first.items[0].data,
+        &next.items[0].data
+    ));
+    fs::write(root.join("c.obj"), format!("{obj}\n#changed")).unwrap();
+    let last = Library::rescan(&root, || false, next.items);
+    assert_eq!((last.reused, last.items.len()), (1, 2));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn custom_graph_edit_and_rejection() {
+    let mut a = Studio::new(Scene::default());
+    a.act(Action::GraphEdit(1));
+    let old = a.scene.clone();
+    a.act(Action::Field(Field::Wiring));
+    a.text = "u3 o0".into();
+    a.type_char('\r');
+    assert_eq!(a.scene, old);
+    assert!(a.status.contains("Node"));
+    a.text = "u3 c0 #00ff00 #0000ff m2,3,1 n0 m3,4,5 o6".into();
+    a.type_char('\r');
+    assert_ne!(a.scene, old);
+    a.scene.validate().unwrap();
+    a.act(Action::Undo);
+    assert_eq!(a.scene, old);
+}
+#[test]
+fn inset_select_and_hidden_picking() {
+    let mut a = Studio::new(Scene::default());
+    a.act(Action::Inset);
+    let f = a.inset.as_mut().unwrap();
+    f.perspective = false;
+    f.pitch = Some(1.569);
+    let view = ([0., 0., -16.], 0., 3.);
+    f.scene((232, 144), &a.scene, &a.lib, view, Some(0), None);
+    let pixel = f.ids.iter().position(|&id| id == 2).unwrap();
+    a.buttons
+        .push((rect(a.left + 12, a.top + 38, 232, 144), Action::InsetPick));
+    a.click(
+        a.left + 12 + (pixel % 232) as i32,
+        a.top + 38 + (pixel / 232) as i32,
+    );
+    assert_eq!(a.sel, 1);
+    a.act(Action::HideObject);
+    let f = a.inset.as_mut().unwrap();
+    f.scene((232, 144), &a.scene, &a.lib, view, Some(1), None);
+    assert!(!f.ids.contains(&2));
+    f.scene((232, 144), &a.scene, &a.lib, view, None, None);
+    assert!(f.ids.contains(&2));
+}
+
+#[test]
+fn normal_map_export_and_material_undo() {
+    let root = std::env::temp_dir().join(format!("ridge-normal-{}", std::process::id()));
+    let assets = root.join("input");
+    starter::seed(&assets).unwrap();
+    let mut a = Studio::new(Scene::default());
+    a.lib = Library::scan(&assets);
+    let i = a
+        .lib
+        .items
+        .iter()
+        .position(|v| matches!(*v.data, Data::Image(_)))
+        .unwrap();
+    a.act(Action::Normal(Some(i)));
+    a.act(Action::Coat);
+    a.act(Action::Anisotropic);
+    let m = a.scene.objects[0].surface.pbr.unwrap();
+    assert!(m.coat && m.anisotropic);
+    a.act(Action::Undo);
+    assert!(!a.scene.objects[0].surface.pbr.unwrap().anisotropic);
+    let out = root.join("test");
+    package::export(&a.scene, &a.lib, &out, &std::env::current_exe().unwrap()).unwrap();
+    let lib = Library::scan(&out.join(assets::ROOT));
+    let restored = load(out.join(PATH).to_str().unwrap()).unwrap();
+    assert_eq!(restored, a.scene);
+    assert_eq!(package::dependencies(&restored, &lib).unwrap().len(), 1);
+    a.act(Action::Normal(None));
+    assert!(a.scene.objects[0].surface.normal.is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn camera_wall_and_surface_snap() {
+    let mut a = Studio::new(Scene::default());
+    a.scene.objects.truncate(2);
+    a.scene.objects[0].position = [0., 10., 0.];
+    a.scene.objects[0].scale = [2.; 3];
+    a.scene.objects[1].position = [0., 1., 0.];
+    a.scene.objects[1].scale = [4., 2., 0.1];
+    a.act(Action::GroundSnap);
+    assert_eq!(a.scene.objects[0].position[1], 3.);
+    a.perf.output = (800, 400);
+    a.zoom = 50.;
+    a.center = [0., 1.5, -5.];
+    a.angle = 0.;
+    a.fly.pitch = 0.;
+    a.layout.collide = true;
+    a.flight_step(0., 1., 0., 1., false);
+    assert!(a.center[2] + 10. > 0.2 && a.center[2] + 10. < 0.3);
 }

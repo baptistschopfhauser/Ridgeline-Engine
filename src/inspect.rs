@@ -58,7 +58,10 @@ impl Studio {
         for j in 1..=len {
             let idx = (self.sel + j) % len;
             let o = &self.scene.objects[idx];
-            if o.asset.as_ref() == Some(&item.id) || o.texture.as_ref() == Some(&item.id) {
+            if o.asset.as_ref() == Some(&item.id)
+                || o.texture.as_ref() == Some(&item.id)
+                || o.surface.normal.as_ref() == Some(&item.id)
+            {
                 self.sel = idx;
                 self.scroll = idx.saturating_sub(2);
                 self.center = o.position;

@@ -37,6 +37,12 @@ pub const EARTH_TEST_OFFSET: f64 = 6_378_137.0;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Surface {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<graph::Graph>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pbr: Option<lighting::Finish>,
@@ -47,6 +53,9 @@ pub struct Surface {
 impl Default for Surface {
     fn default() -> Self {
         Self {
+            normal: None,
+            locked: false,
+            hidden: false,
             graph: None,
             pbr: None,
             tint: None,
@@ -150,7 +159,7 @@ impl Scene {
     pub fn validate(&self) -> io::Result<()> {
         let mut ids = std::collections::HashSet::new();
         let mut graphs = std::collections::HashSet::new();
-        for graph in self.objects.iter().filter_map(|o| o.surface.graph) {
+        for graph in self.objects.iter().filter_map(|o| o.surface.graph.as_ref()) {
             if self.version < 3 || (graphs.insert(graph) && graphs.len() > 128) {
                 return Err(io::Error::other(
                     "Graph requires schema 3 and at most 128 variants",
@@ -211,6 +220,7 @@ impl Scene {
                     || o.tilt.iter().any(|a| !a.is_finite())
                     || o.position.iter().any(|v| !v.is_finite() || v.abs() > 1e9)
                     || o.scale.iter().any(|v| !(0.001..=10_000.).contains(v))
+                    || o.surface.normal.as_ref().is_some_and(|id| !valid_asset(id))
                     || o.texture.as_ref().is_some_and(|id| !valid_asset(id))
                     || o.asset.as_ref().is_some_and(|id| !valid_asset(id))
             })

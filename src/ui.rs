@@ -83,6 +83,7 @@ impl Studio {
             self.keep_above_ground(dim.1);
         }
         let render_size = self.perf.size(dim);
+        let refresh_inset = self.repaint || dim != self.perf.output;
         if self.stats
             || self.runtime.as_ref().is_some_and(|rt| !rt.paused)
             || self.repaint
@@ -153,6 +154,34 @@ impl Studio {
             },
         );
         self.widget_image(&g);
+        if !play
+            && !immersive
+            && self.inspect.is_none()
+            && dim.0 >= 420
+            && dim.1 >= 250
+            && let Some(f) = &mut self.inset
+        {
+            let x = left + 12;
+            let y = top + 38;
+            if refresh_inset || f.w == 0 {
+                f.perspective = false;
+                f.pitch = Some(1.569);
+                f.scene(
+                    (232, 144),
+                    &self.scene,
+                    &self.lib,
+                    (self.center, 0., (self.zoom * 0.2).clamp(0.5, 12.)),
+                    Some(self.sel),
+                    None,
+                );
+            }
+            g.block(x - 2, y - 26, 236, 172, BASE);
+            g.text(x + 6, y - 22, ACCENT, "TOP   /   Click to select");
+            g.text(x + 210, y - 22, TEXT, "X");
+            g.image(x, y, 232, 144, &f.rgb);
+            self.buttons.push((rect(x, y - 26, 232, 26), Inset));
+            self.buttons.push((rect(x, y, 232, 144), InsetPick));
+        }
         if immersive {
             g.soft(12, 12, 190, 27, BASE);
             g.text(22, 17, ACCENT, "F11   Restore workspace");
@@ -746,6 +775,9 @@ impl Studio {
             .take(rows)
         {
             let icon = match o.behavior {
+                _ if o.surface.hidden => "H",
+                _ if o.surface.locked => "L",
+                _ if self.marked.contains(&o.id) => "*",
                 Behavior::Pickup => "+",
                 Behavior::Hover => "~",
                 Behavior::Spin => "@",
@@ -954,7 +986,7 @@ impl Studio {
                 if let Some(it) = tex {
                     g.image(r + 14, 165, 64, 64, &it.preview);
                     g.text(r + 85, 165, TEXT, &short(&it.name, 16));
-                    if let Data::Image(t) = &it.data {
+                    if let Data::Image(t) = &*it.data {
                         g.text(r + 85, 189, DIM, &format!("{} x {}", t.w, t.h))
                     }
                 } else {
@@ -1120,7 +1152,7 @@ impl Studio {
                     .scene
                     .objects
                     .get(self.sel)
-                    .and_then(|o| o.surface.graph);
+                    .and_then(|o| o.surface.graph.as_ref());
                 for (i, name) in NAMES.iter().enumerate() {
                     button(
                         12 + i as i32 * 145,
@@ -1128,16 +1160,48 @@ impl Studio {
                         138,
                         name,
                         GraphEdit(i as u8),
-                        graph.is_some_and(|g| g.preset == i as u8),
+                        graph.is_some_and(|g| g.version == 1 && g.preset == i as u8),
                     );
                 }
-                if let Some(graph) = graph {
+                let wiring = input::Field::Wiring;
+                button(
+                    596,
+                    y + 43,
+                    103,
+                    "Wiring",
+                    Field(wiring),
+                    self.field == Some(wiring),
+                );
+                if self.field == Some(wiring) || graph.is_some_and(|g| g.version == 2) {
+                    let line = if self.field == Some(wiring) {
+                        format!("{}|", self.text)
+                    } else {
+                        graph.unwrap().wiring()
+                    };
+                    let skip = line
+                        .chars()
+                        .count()
+                        .saturating_sub(((r - 40) / 8).max(10) as usize);
+                    g.text(
+                        18,
+                        y + 85,
+                        ACCENT,
+                        &line.chars().skip(skip).collect::<String>(),
+                    );
+                    g.text(
+                        18,
+                        y + 112,
+                        TEXT,
+                        "u4 c0 #ff0000 #00ff00 m2,3,1 o4   /   Enter applies   Esc cancels",
+                    );
+                    g.text(18,y+136,DIM,"Zero-based ports   u UV   c checker   b bands   n noise   m mix   o output");
+                } else if let Some(graph) = graph {
                     let width = if self.graph_zoom {
                         ((r - 42) / 4).min(230)
                     } else {
                         ((r - 42) / 4).min(160)
                     };
-                    let nodes = graph.nodes;
+                    let nodes = &graph.nodes;
                     let titles = [
                         format!("{:?}", nodes[0]),
                         match nodes[1] {
@@ -1360,7 +1424,7 @@ impl Studio {
                     self.filter == 0
                         || (self.filter == 3 && self.layout.favorites.contains(&i.id))
                         || self.filter
-                            == if matches!(i.data, Data::Model(_)) {
+                            == if matches!(*i.data, Data::Model(_)) {
                                 1
                             } else {
                                 2
@@ -1411,14 +1475,14 @@ impl Studio {
                     y + 109,
                     117,
                     2,
-                    if matches!(item.data, Data::Model(_)) {
+                    if matches!(*item.data, Data::Model(_)) {
                         ACCENT
                     } else {
                         0xeab780
                     },
                 );
                 g.image(x + 26, y + 46, 64, 64, &item.preview);
-                let (tag, color) = match &item.data {
+                let (tag, color) = match &*item.data {
                     Data::Model(m) => (format!("+  {} tris", m.tris.len()), ACCENT),
                     Data::Image(t) => (format!("{} x {}", t.w, t.h), 0xeab780),
                 };
@@ -1454,7 +1518,7 @@ impl Studio {
                 &preview.pixels,
             );
             g.text(x + 20, y + 357, DIM, "Mouse wheel   Zoom      Esc   Close");
-            let (tag, details, verb) = match &it.data {
+            let (tag, details, verb) = match &*it.data {
                 Data::Model(m) => (
                     "STATIC MESH",
                     format!(
@@ -1485,7 +1549,11 @@ impl Studio {
                 .scene
                 .objects
                 .iter()
-                .filter(|o| o.asset.as_ref() == Some(&it.id) || o.texture.as_ref() == Some(&it.id))
+                .filter(|o| {
+                    o.asset.as_ref() == Some(&it.id)
+                        || o.texture.as_ref() == Some(&it.id)
+                        || o.surface.normal.as_ref() == Some(&it.id)
+                })
                 .count();
             g.text(x + 342, y + 112, DIM, &format!("Used by {count} objects"));
             self.buttons.clear();
@@ -1508,10 +1576,12 @@ impl Studio {
             );
             control(579, 8, 66, "Close", ClosePreview);
             control(342, 151, 284, verb, Use(i));
-            if matches!(it.data, Data::Model(_)) {
+            if matches!(*it.data, Data::Model(_)) {
                 control(342, 188, 284, "Replace mesh on selection", Replace(i));
                 control(342, 316, 138, "Rotate left", Turn(-0.4));
                 control(488, 316, 138, "Rotate right", Turn(0.4));
+            } else {
+                control(342, 188, 284, "Apply as normal map", Normal(Some(i)));
             }
             control(342, 225, 284, "Find next use in scene", Usage(i));
             control(342, 262, 284, "Filter by folder", ShowFolder(i));

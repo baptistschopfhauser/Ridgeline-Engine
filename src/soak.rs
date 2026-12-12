@@ -103,3 +103,48 @@ fn soak() {
     assert_eq!(limits, 0);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "measure in isolated process to avoid unrelated thread handles"]
+fn scene_handles() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn GetProcessHandleCount(process: *mut std::ffi::c_void, count: *mut u32) -> i32;
+    }
+    fn handles() -> u32 {
+        let mut value = 0;
+        // SAFETY: pseudo-handle belongs to this process and value is writable.
+        assert_ne!(
+            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut value) },
+            0
+        );
+        value
+    }
+    let mut app = Studio::new(Scene::default());
+    let mut cycle = || {
+        for action in [
+            Action::Bay,
+            Action::Play,
+            Action::Play,
+            Action::Playground,
+            Action::Play,
+            Action::Play,
+            Action::Lab,
+        ] {
+            app.act(action);
+        }
+        assert!(app.runtime.is_none());
+    };
+    for _ in 0..32 {
+        cycle();
+    }
+    let before = handles();
+    for _ in 0..1000 {
+        cycle();
+    }
+    let after = handles();
+    println!("1000 scene cycles, Windows process handles {before} -> {after}");
+    assert!(after <= before + 2);
+}

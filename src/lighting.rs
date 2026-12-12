@@ -28,6 +28,8 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Finish {
+    pub coat: bool,
+    pub anisotropic: bool,
     pub roughness: f32,
     pub metallic: f32,
     pub ao: f32,
@@ -41,6 +43,8 @@ pub struct Finish {
 impl Default for Finish {
     fn default() -> Self {
         Self {
+            coat: false,
+            anisotropic: false,
             roughness: 0.45,
             metallic: 0.,
             ao: 1.,
@@ -161,8 +165,26 @@ pub(crate) fn illuminate(m: Finish, lamps: &[Lamp], ev: f32, pos: V, mut n: V, v
         let nh = dot(n, h).clamp(0., 1.);
         let f = (1. - dot(v, h).clamp(0., 1.)).powi(5);
         let d = a2 / (PI * (nh * nh * (a2 - 1.) + 1.).powi(2));
+        let d = if m.anisotropic {
+            let t = if n[1].abs() < 0.99 {
+                unit([n[2], 0., -n[0]])
+            } else {
+                unit([n[1], -n[0], 0.])
+            };
+            let ht = dot(h, t);
+            let hb2 = (1. - nh * nh - ht * ht).max(0.);
+            let q = ht * ht / (a2 * 4.) + 4. * hb2 / a2 + nh * nh;
+            1. / (PI * a2 * q.max(1e-5).powi(2))
+        } else {
+            d
+        };
         let spec = d * g(nv) * g(nl) / (4. * nv);
         for (i, e) in energy.into_iter().enumerate() {
+            if m.coat {
+                let varnish = 0.0016 / (PI * (1. - 0.9984 * nh * nh).powi(2));
+                t.add[i] +=
+                    e * (0.04 + 0.96 * f) * varnish * nl / (4. * (nl + nv - nl * nv).max(0.001));
+            }
             t.mul[i] += e * (1. - f) * (0.96 * (1. - m.metallic) * nl / PI + spec * m.metallic);
             t.add[i] += e * spec * (f + 0.04 * (1. - m.metallic) * (1. - f));
         }

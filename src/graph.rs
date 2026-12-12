@@ -12,10 +12,10 @@ pub enum Node {
     Mix(u8, u8, u8),
     Output(u8),
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Graph {
     pub version: u8,
-    pub nodes: [Node; 6],
+    pub nodes: Vec<Node>,
     pub preset: u8,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,6 +27,56 @@ enum Port {
 }
 pub const NAMES: [&str; 4] = ["Wet asphalt", "Painted metal", "Frosted glass", "Foliage"];
 impl Graph {
+    pub fn wiring(&self) -> String {
+        use Node::*;
+        self.nodes
+            .iter()
+            .map(|n| match n {
+                UV(s) => format!("u{s}"),
+                Noise(k) => format!("n{k}"),
+                Bands(k) => format!("b{k}"),
+                Checker(k) => format!("c{k}"),
+                Color(c) => format!("#{c:06x}"),
+                Mix(a, b, k) => format!("m{a},{b},{k}"),
+                Output(k) => format!("o{k}"),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    pub fn parse_wiring(line: &str) -> Result<Self, String> {
+        use Node::*;
+        let mut nodes = Vec::new();
+        for word in line.split_ascii_whitespace() {
+            let err = || format!("Node {} invalid token {word}", nodes.len() + 1);
+            if nodes.len() >= 32 || !word.is_ascii() {
+                return Err(err());
+            }
+            let (op, body) = word.split_at(1);
+            let num = |s: &str| s.parse::<u8>().map_err(|_| err());
+            let node = match op {
+                "u" => UV(num(body)?),
+                "n" => Noise(num(body)?),
+                "b" => Bands(num(body)?),
+                "c" => Checker(num(body)?),
+                "o" => Output(num(body)?),
+                "#" if body.len() == 6 => Color(u32::from_str_radix(body, 16).map_err(|_| err())?),
+                "m" => {
+                    let v = body.split(',').map(num).collect::<Result<Vec<_>, _>>()?;
+                    let [a, b, k] = v[..] else { return Err(err()) };
+                    Mix(a, b, k)
+                }
+                _ => return Err(err()),
+            };
+            nodes.push(node);
+        }
+        let g = Self {
+            nodes,
+            version: 2,
+            preset: 0,
+        };
+        g.validate()?;
+        Ok(g)
+    }
     pub fn preset(i: u8) -> Self {
         use Node::*;
         let (a, b, f, p) = match i % 4 {
@@ -38,16 +88,20 @@ impl Graph {
         Self {
             version: 1,
             preset: i % 4,
-            nodes: [UV(f), p, Color(a), Color(b), Mix(2, 3, 1), Output(4)],
+            nodes: vec![UV(f), p, Color(a), Color(b), Mix(2, 3, 1), Output(4)],
         }
     }
-    pub fn validate(self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         use Node::*;
-        if self.version != 1 || self.preset >= 4 {
+        if !(1..=2).contains(&self.version)
+            || (self.version == 1 && self.nodes.len() != 6)
+            || !(2..=32).contains(&self.nodes.len())
+            || self.preset >= 4
+        {
             return Err("Unsupported graph version or preset".into());
         }
         let mut types = Vec::new();
-        for (i, node) in self.nodes.into_iter().enumerate() {
+        for (i, node) in self.nodes.iter().copied().enumerate() {
             let check = |port: u8, t| {
                 if types.get(port as usize) == Some(&t) {
                     Ok(())
@@ -71,7 +125,7 @@ impl Graph {
                     check(k, Port::Scalar)?;
                     Port::Color
                 }
-                Output(k) if i == 5 => {
+                Output(k) if i + 1 == self.nodes.len() => {
                     check(k, Port::Color)?;
                     Port::Surface
                 }
@@ -79,16 +133,16 @@ impl Graph {
             };
             types.push(ty);
         }
-        if types[5] != Port::Surface {
-            return Err("Node 6 must be output".into());
+        if types.last() != Some(&Port::Surface) {
+            return Err("Last node must be output".into());
         }
         Ok(())
     }
-    pub fn wgsl(self) -> Result<String, String> {
+    pub fn wgsl(&self) -> Result<String, String> {
         self.validate()?;
         use Node::*;
         let mut src = String::from("fn material(uv: vec2<f32>) -> vec3<f32> {\n");
-        for (i, n) in self.nodes.into_iter().enumerate() {
+        for (i, n) in self.nodes.iter().copied().enumerate() {
             let expr = match n {
                 UV(s) => format!("uv * {s}.0"),
                 Noise(k) => format!(
@@ -107,17 +161,17 @@ impl Graph {
             };
             src.push_str(&format!("  let n{i} = {expr};\n"));
         }
-        src.push_str("  return n5;\n}\n");
+        src.push_str(&format!("  return n{};\n}}\n", self.nodes.len() - 1));
         Ok(src)
     }
-    pub fn bake(self) -> Result<Texture, String> {
+    pub fn bake(&self) -> Result<Texture, String> {
         self.validate()?;
         use Node::*;
         let mut rgb = Vec::with_capacity(128 * 128);
         for y in 0..128 {
             for x in 0..128 {
-                let mut v = [[0f32; 3]; 6];
-                for (i, n) in self.nodes.into_iter().enumerate() {
+                let mut v = [[0f32; 3]; 32];
+                for (i, n) in self.nodes.iter().copied().enumerate() {
                     v[i] = match n {
                         UV(s) => [
                             (x as f32 + 0.5) * s as f32 / 128.,
@@ -151,7 +205,7 @@ impl Graph {
                         Output(k) => v[k as usize],
                     };
                 }
-                let [r, g, b] = v[5].map(|c| c.round() as u32);
+                let [r, g, b] = v[self.nodes.len() - 1].map(|c| c.round() as u32);
                 rgb.push(0xff000000 | (r << 16) | (g << 8) | b);
             }
         }
@@ -177,5 +231,27 @@ mod tests {
             graph.nodes[4] = Node::Mix(5, 2, 1);
             assert!(graph.bake().is_err());
         }
+    }
+}
+
+#[test]
+fn layered_graph_roundtrip() {
+    let line = "u4 c0 #ff0000 #00ff00 m2,3,1 b0 #0000ff m4,6,5 o7";
+    let g = Graph::parse_wiring(line).unwrap();
+    assert_eq!(g.wiring(), line);
+    assert_eq!(
+        g,
+        serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap()
+    );
+    assert!(g.wgsl().unwrap().contains("return n8"));
+    assert!(g.bake().unwrap().rgb.contains(&0xff0000ff));
+    for bad in [
+        "",
+        "u2 o0",
+        "u4 c0 #ffeeaa m2,2,3 o3",
+        "u3 n0",
+        "u4 #112233 o7",
+    ] {
+        assert!(Graph::parse_wiring(bad).is_err());
     }
 }

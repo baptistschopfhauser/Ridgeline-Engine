@@ -45,14 +45,18 @@ pub fn dependencies<'a>(
 ) -> io::Result<std::collections::BTreeMap<&'a String, &'a assets::Item>> {
     let mut files = std::collections::BTreeMap::new();
     for obj in &scene.objects {
-        for (id, model) in [(&obj.asset, true), (&obj.texture, false)] {
+        for (id, model) in [
+            (&obj.asset, true),
+            (&obj.texture, false),
+            (&obj.surface.normal, false),
+        ] {
             if let Some(id) = id {
                 let item = lib
                     .ids
                     .get(id)
                     .and_then(|i| lib.items.get(*i))
                     .ok_or_else(|| io::Error::other(format!("Missing asset on {}", obj.name)))?;
-                if matches!(item.data, Data::Model(_)) != model {
+                if matches!(*item.data, Data::Model(_)) != model {
                     return Err(io::Error::other("Asset type mismatch"));
                 }
                 files.insert(id, item);

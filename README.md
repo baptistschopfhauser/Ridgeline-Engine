@@ -1,8 +1,10 @@
 # Ridgeline Engine
 
+**[Follow-up controls, tests and compatibility](FOLLOWUP.md)**
+
 A native 3D game engine and scene editor written in Rust. Build a scene, fly through it, and press **F5** to play it without leaving the editor.
 
-**[0.16.0 Windows Stable](RELEASE.md)** | Windows CPU and experimental Direct3D 11 | Linux CPU validation pending
+**[0.16.0 Windows follow-up](RELEASE.md)** | Windows CPU and experimental Direct3D 11 | Linux CPU validation pending
 
 ## Meridian Bay
 
@@ -26,7 +28,7 @@ Explore the street grid or chase the highlighted gate. Take the first right afte
 - Search **Ctrl+P** for aligned views, camera sensitivity, orbit or Move hierarchy. The hierarchy commands move a branch along X in one undo step.
 - Try **Physics playground** and press F5. In Game, **Drop** applies vertical gravity to root boxes. Use unrotated boxes with clear space above a support. This solver handles vertical contact with the ground, static boxes and other dropping boxes. Slopes, joint constraints and general rigid-body dynamics remain open.
 - Use Favorite in the asset preview. Search for **Show favorite assets**. Favorites follow content hashes. A failed refresh retains the last valid library in memory.
-- Open Material Lab, select a sphere and search for **Material graph**. Try a preset, change the UV scale or pattern and swap the colors. The fixed graph bakes a texture for preview and playback. WGSL exports source only. Glass and foliage are surface presets without refraction or subsurface scattering.
+- Open Material Lab, select a sphere and search for **Material graph**. Try a preset, change the UV scale or pattern and swap the colors. The graph bakes a texture for preview and playback. WGSL exports source only. Glass and foliage are surface presets without refraction or subsurface scattering.
 
 ![Material graph on a selected Material Lab sphere](docs/graph.png)
 

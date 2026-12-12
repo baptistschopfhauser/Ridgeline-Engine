@@ -1,12 +1,12 @@
 # Ridgeline Engine development plan
 
-**12 December 2026 | 0.16.0 Windows Stable | Native Rust | Windows and Linux**
+**12 December 2026 | 0.16.0 Windows follow-up | Native Rust | Windows and Linux**
 
 **Next action (0.8.1-2)** — Check [Native checks](https://github.com/baptistschopfhauser/Ridgeline-Engine/actions/workflows/native.yml) on the same commit for Windows and Ubuntu. If there is no run, dispatch the workflow on main. Record the run URL and download both reports.
 
 [Backlog](DEVELOPMENT_BACKLOG.csv) · [Test instructions](CHECKPOINT.md) · [Recovery](BASELINE.md) · [CPU measurements](benchmarks/windows-rc1.txt)
 
-## [0.16.0 Windows Stable](RELEASE.md)
+## [0.16.0 Windows follow-up](RELEASE.md)
 
 The Windows CPU editor and exported player have a separate stable build. D3D11 remains experimental. The cross-platform reliability and GPU reviews remain open.
 
@@ -28,15 +28,15 @@ The full checklist below separates tests that passed locally from implementation
 | --- | --- | --- |
 | 0.8.1 — Reliability | Restored the 0.8 baseline, built offline and passed 49 Windows checks, including a private scene copy and standalone startup. | Hosted CI results, native Linux testing and matching interactive checks on both systems. |
 | 0.9 — GPU rendering | The CPU backend accepts scene snapshots and reports timings. Windows F8 switching and GPU color and picking comparisons pass. | Native GPU presentation, DX12 and Vulkan, cross-platform visual parity and recovery tests. |
-| 0.10 — Workspace | Two independent scene documents, Ctrl+P asset search, resizable panels and a floating Windows session window. | General docking, simultaneous views, physical monitor changes and DPI verification. |
+| 0.10 — Workspace | Two independent scene documents, Ctrl+P asset search, a live top inset, resizable panels and a floating Windows session window. | General docking, independent inset navigation, physical monitor changes and DPI verification. |
 | 0.11 - Kernel | Parent links, schema checks, simulation, cancellation and static systems. | Full ECS, workspace separation and leak measurement. |
-| 0.12 - Materials | [Material Lab](docs/materials.png), direct lights and [GPU timings](benchmarks/windows-012.txt). | Shadow qualification, normal maps, probes, Forward+ and deferred comparison. |
-| 0.13 - Viewport | Six views, orbit and hierarchy undo. | DPI, selection, locking and pivot tools. |
+| 0.12 - Materials | [Material Lab](docs/materials.png), direct lights and [GPU timings](benchmarks/windows-012.txt). | Shadow qualification, per-pixel normal maps, probes, Forward+ and deferred comparison. |
+| 0.13 - Viewport | Six views, orbit, camera collision, locking and group edits. | DPI, lasso selection and pivot tools. |
 | 0.14 - Physics | [Meridian Bay](docs/bay.png), fixed-step replay and box playground. | Slopes, suspension, general bodies and Rapier comparison. |
-| 0.15 - Assets | Favorites, failed refresh protection and bulk fixture. | Dependency cache, background import and format coverage. |
-| 0.16 - Graph | [Four presets](docs/graph.png), live texture bake, persistence and source generation. | Free wiring, WGSL compilation, shader diagnostics and advanced shading. |
+| 0.15 - Assets | Favorites, failed refresh protection and bulk fixture. | Persistent dependency cache and format coverage. |
+| 0.16 - Graph | [Four presets](docs/graph.png), live texture bake, persistence and source generation. | Visual wiring, WGSL compilation, shader diagnostics and advanced shading. |
 
-Windows 0.16 ran 79 tests successfully. The individual checks below describe the shipped subset. Full milestone reviews remain open.
+The Windows follow-up passed 91 tests, up from 79 at the original 0.16 tag. See [the follow-up checks](FOLLOWUP.md) for subsequent changes. The individual checks below describe the shipped subset. Passing a fixture review does not complete the other tasks in that milestone.
 
 Git records v0.8.0 at b91941f, RC1 work at 12ed03f and the README at b155481. The local origin/main reference pointed to b155481 at review time.
 
@@ -71,7 +71,7 @@ The benchmark renders at 1480 × 720 before scaling. It uses one warmup, 64 samp
 
 ## Reading the backlog
 
-The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 3 rows are done, 41 are in progress, 2 are blocked and 67 are planned. Work packages vary in size, so row counts do not measure percentage completion.
+The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 5 rows are done, 40 are in progress, 2 are blocked and 66 are planned. Work packages vary in size, so row counts do not measure percentage completion.
 
 The CSV is the working queue. Maintain stable IDs and update status, evidence and notes together. Independent checks and prototypes can proceed early. Close a milestone only after all its dependencies and its separate acceptance review pass.
 
@@ -166,10 +166,11 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [ ] Allow arbitrary rearrangement and floating of the remaining panels.
   - [ ] Restore a saved layout after disconnecting a monitor.
 - [ ] **0.10-3** *In progress* — Add tabs for multiple scenes and viewports, fullscreen, command palette, global search, key bindings, context menus, tooltips and notifications. [Evidence](src/ui.rs)
+  - [x] Pick objects in a second live orthographic viewport. [Evidence](src/ui.rs)
   - [x] Expand the viewport with F11 and return to the workspace.
   - [x] Search commands and scene objects with Ctrl+P. Keep text input separate from transform shortcuts.
   - [x] Save two independent scene tabs with separate cameras, selection and undo state.
-  - [ ] Display more than one live viewport simultaneously.
+  - [ ] Allow independent navigation in the inset.
   - [x] Search assets, preview the selected result and navigate with arrow keys.
   - [ ] Add remapping, extended context menus, tooltips and notifications.
 - [ ] **0.10-4** *In progress* — Design original branding, icons, splash and loading progress, light and dark themes, UI scaling, preferences and project settings. [Evidence](src/windows.rs)
@@ -200,8 +201,9 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [ ] External manifests, configuration and a reloadable module boundary.
 
 - [ ] **0.11-G** *In progress* - Release review. Round-trip 0.8 scenes with identical IDs. Run a headless simulation, unload a plugin safely, cancel loads and verify no leaked handles after 100 scene changes.
+  - [x] Measure Windows process handles across 1,000 scene cycles. [Evidence](src/soak.rs)
   - [x] Run copied project, 600 headless steps, plugin unload, cancellation and 100 runtime replacements. [Evidence](src/baseline.rs)
-  - [ ] Measure OS handles over scene changes and complete platform qualification.
+  - [ ] Complete platform qualification.
 
 ### 0.12 · PBR and direct lighting
 
@@ -209,8 +211,9 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [x] Use metre units, linear RGB lighting, sRGB conversion, exposure and tone mapping. [Evidence](src/lighting.rs)
   - [ ] Tangent space, persistent HDR target and output validation.
 - [ ] **0.12-2** *In progress* - Implement base color, roughness, metallic, normals, AO, emission, alpha modes, texture samplers and material instances.
+  - [x] Sample tangent-space normal textures per triangle and export their dependencies. [Evidence](src/render.rs)
   - [x] Edit per-object PBR parameters, sphere geometry, AO, emission, texture wrapping and alpha masking. [Evidence](src/ui.rs)
-  - [ ] Normal maps, filtered sampling and shared material instances.
+  - [ ] Per-pixel normal maps, filtered sampling and shared material instances.
 - [ ] **0.12-3** *In progress* - Add directional, point, spot and area lights, image-based lighting, reflection probes, dynamic and cascaded shadows, contact shadows and ambient occlusion.
   - [x] Render sun, point, spot and four-sample area lighting, analytic sky and ground contacts. [Evidence](src/lighting.rs)
   - [ ] IBL, reflection probes, dynamic shadow maps, cascades and scene AO.
@@ -223,20 +226,24 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 ### 0.13 · Precise viewport editing
 
 - [ ] **0.13-1** *In progress* - Preserve Q move, W scale, E rotate, R reset and free flight. Add adjustable sensitivity, acceleration, orbit, camera collision and cinematic movement. [Evidence](src/flight.rs)
+  - [x] Test optional acceleration, coasting and camera sweeps against scene boxes. [Evidence](src/flight.rs)
   - [x] Orbit selection and persist four camera sensitivity settings. [Evidence](src/flight.rs)
   - [x] Keep free flight, eye clearance and Q/W/E/R tool handling. Test input isolation.
-  - [ ] Add acceleration, general scene collision and cinematic movement.
+  - [ ] Check orbit collision, mesh sweeps and camera paths.
 - [ ] **0.13-2** *In progress* - Add top, bottom, front, back and side views, perspective and orthographic alignment, local and world space, custom pivots and planar handles. [Evidence](src/ui.rs)
   - [x] Align six orthographic views from the command palette. [Evidence](src/workspace.rs)
   - [x] Switch between perspective and orthographic projection.
   - [ ] Add local coordinates, pivots and planar handles.
 - [ ] **0.13-3** *In progress* - Add multi-select, box and lasso selection, groups, parenting, layers, collections, locking, visibility, isolation and Alt-drag duplication.
+  - [x] Mark objects for batch edits, lock, hide, isolate and restore. [Evidence](src/main.rs)
   - [x] Move a parent branch on X with one undo. [Evidence](src/main.rs)
 - [ ] **0.13-4** *In progress* - Add grid, angle, scale, vertex and surface snapping, alignment, wireframe, unlit, collision, normal and shader cost views. [Evidence](src/input.rs)
+  - [x] Snap down to box surfaces, align marked objects by axis and inspect collision boxes. [Evidence](src/collision.rs)
   - [x] Snap ring rotation in 15-degree increments with Shift.
   - [ ] Add the remaining snapping modes, alignment tools and diagnostic views.
 
 - [ ] **0.13-G** *In progress* - Release review. Transform 100 parented objects and undo in one operation. Check picking under DPI scaling and clipped geometry. Locked and hidden objects remain unchanged.
+  - [x] Test protected edits and hidden picking. [Evidence](src/baseline.rs)
   - [x] Test one-step undo for a 100-object hierarchy. [Evidence](src/baseline.rs)
 
 ### 0.14 · Physics and controllers
@@ -246,12 +253,14 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [x] Test fixed-step motion interpolation, angle wrap and pause.
   - [ ] Compare Rapier with current physics and define units, material properties and layers.
 - [ ] **0.14-2** *In progress* - Add static, dynamic and kinematic bodies, box, sphere, capsule, hull and mesh shapes, continuous detection, ray and shape queries.
+  - [x] Cast ray segments and padded sweeps against yaw-oriented boxes. [Evidence](src/collision.rs)
   - [x] Stop vertical drops at the ground or an axis-aligned support. [Evidence](src/runtime.rs)
 - [ ] **0.14-3** *In progress* - Build character movement, slopes, steps, triggers, joints and constraints. Add a vehicle with suspension, tire grip and braking. [Evidence](src/lib.rs)
   - [x] Drive a 12-gate circuit with braking, boost, handbrake and recovery. [Evidence](src/bay.rs)
   - [x] Test vehicle braking and reduced off-road grip.
   - [ ] Implement suspension, character movement, slopes, triggers and joints.
 - [ ] **0.14-4** *In progress* - Add collision debug drawing and a physics playground. Schedule ragdolls with skeletons and cloth, soft bodies and fracture with advanced effects.
+  - [x] Display solid and nonblocking object proxies in different colors. [Evidence](src/render.rs)
   - [x] Launch the Physics playground from Ctrl+P. [Evidence](src/runtime.rs)
 
 - [ ] **0.14-G** *In progress* - Release review. Run repeatable drop, stack, tunnel, slope and braking tests at 30, 60 and 144 render FPS. Verify equivalent simulation outcomes within defined tolerances.
@@ -260,6 +269,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 ### 0.15 · Production asset pipeline
 
 - [ ] **0.15-1** *In progress* - Introduce stable UUIDs, dependency graphs, import settings, source hashes and derived data caches. Migrate content references without breaking saved scenes. [Evidence](src/assets.rs)
+  - [x] Reuse unchanged decoded assets and thumbnails across rescans by hash and format. [Evidence](src/assets.rs)
   - [x] Hash source assets and check referenced assets during export.
   - [ ] Introduce stable identifiers independent of content hashes, dependency graphs, import settings and derived caches.
 - [ ] **0.15-2** *In progress* - Build folder trees, drag and drop on both platforms, tags, favorites, collections, filters, thumbnails, previews, batch edits and reference browsing. [Evidence](src/inspect.rs)
@@ -267,9 +277,10 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [x] Display thumbnails, filtered asset results and interactive previews. Windows supports Explorer drops.
   - [ ] Complete cross-platform drops, folders, collections, tags, batch operations and reference browsing.
 - [ ] **0.15-3** *In progress* - Implement background import, automatic reimport, duplicate detection, validation, relinking and atomic cache updates. Keep the last good asset on failure. [Evidence](src/catalog.rs)
+  - [x] Check background polling, duplicate counts, selective relinking and failed refresh rollback. [Evidence](src/catalog.rs)
   - [x] Keep the live library when a refresh fails. [Evidence](src/baseline.rs)
   - [x] Detect changed source files and test explicit relinking.
-  - [ ] Add automatic reimport, duplicate detection and transactional last-good cache recovery.
+  - [ ] Add persistent transactional cache recovery.
 - [ ] **0.15-4** Run the format work packages below. Add compression, mip generation, GPU-ready texture cooking and asynchronous uploads.
 - [ ] **0.15-X1 · Static and animated assets** *In progress* - Harden OBJ, glTF and GLB for multiple meshes, materials, transforms and attributes. Expand FBX beyond the first mesh. Add STL and test coordinate, scale and winding conversion. Complete skeletons and animation with 0.18. **Verify** Compare known fixtures for bounds, material count, hierarchy, joints and clip duration. [Evidence](src/assets.rs)
   - [x] Test OBJ UVs and relative indices, FBX arrays, indexed GLB and both STL representations.
@@ -279,20 +290,24 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [x] Test PNG validation, BMP rows, TGA decoding and baseline JPEG.
   - [ ] Complete high-dynamic-range, compressed texture, audio, video and font fixtures.
 
-- [ ] **0.15-G** *In progress* - Release review. Import a 1,000-asset fixture, rename a folder, reimport one texture and rebuild from an empty cache. Verify only dependents change and invalid files produce actionable diagnostics.
-  - [x] Move a 1,000-OBJ fixture and check a single mesh change. [Evidence](src/assets.rs)
+- [x] **0.15-G** Release review. Import a 1,000-asset fixture, rename a folder, reimport one texture and rebuild from an empty cache. Verify only dependents change and invalid files produce actionable diagnostics.
+  - [x] Rename 999 meshes and one texture together, change one texture, reuse 999 entries, compare cold previews and identify malformed input. Test texture dependents in src/catalog.rs. [Evidence](src/assets.rs)
 
 ### 0.16 · Material graph
 
 - [ ] **0.16-1** *In progress* - Create reusable node canvas, typed ports, connection rules, selection, zoom, undo, graph serialization and versioning.
+  - [x] Wire up to 32 typed nodes using text, with validation, persistence and undo. [Evidence](src/graph.rs)
   - [x] Save typed graph connections, change output, zoom and undo. [Evidence](src/graph.rs)
 - [ ] **0.16-2** *In progress* - Compile a material graph to WGSL. Add live previews, instance parameters, shader errors mapped to nodes and a last-good shader.
   - [x] Bake a live preview and generate WGSL function source. [Evidence](src/graph.rs)
 - [ ] **0.16-3** *In progress* - Implement UV transforms, procedural textures, noise, layers, decals, terrain blending, water, parallax, displacement and custom shader nodes.
+  - [x] Build nested color mixes with multiple procedural masks. [Evidence](src/graph.rs)
   - [x] Apply UV scale, noise, bands, checker and color blending. [Evidence](src/graph.rs)
-- [ ] **0.16-4** Add refraction, subsurface scattering, clear coat and anisotropy with quality tiers. Measure variant counts and cache compilation results.
+- [ ] **0.16-4** *In progress* - Add refraction, subsurface scattering, clear coat and anisotropy with quality tiers. Measure variant counts and cache compilation results.
+  - [x] Enable clear coat and anisotropic highlights independently. [Evidence](src/lighting.rs)
 
-- [ ] **0.16-G** *In progress* - Release review. Author wet asphalt, painted metal, glass and foliage in the graph. Reopen, edit and export them. A broken graph must leave the previous preview usable.
+- [x] **0.16-G** Release review. Author wet asphalt, painted metal, glass and foliage in the graph. Reopen, edit and export them. A broken graph must leave the previous preview usable.
+  - [x] Reopen, edit and export all four presets. Compare baked previews before and after rejecting an invalid connection. [Evidence](src/baseline.rs)
   - [x] Exercise preset edits, invalid graph rejection and scene export. [Evidence](src/baseline.rs)
 
 ### 0.17 · Gameplay programming and visual scripts

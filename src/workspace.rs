@@ -8,6 +8,10 @@ pub struct Layout {
     pub sensitivity: u8,
     #[serde(default)]
     pub orbit: bool,
+    #[serde(default)]
+    pub smooth: bool,
+    #[serde(default)]
+    pub collide: bool,
     #[serde(default = "default_inspector")]
     pub inspector: i32,
     #[serde(default)]
@@ -34,6 +38,8 @@ impl Default for Layout {
             favorites: Default::default(),
             sensitivity: 0,
             orbit: false,
+            smooth: false,
+            collide: false,
             inspector: 238,
             dock: 0,
             detached: false,
@@ -138,6 +144,7 @@ impl Studio {
             ("Save active scene   Ctrl + S", Save),
             ("Play from spawn   F5", Play),
             ("Play here   Shift + F5", PlayHere),
+            ("Second viewport   Top inset", Inset),
             ("Full viewport   F11", Immersive),
             ("Focus selection   F", Focus),
             ("Move   Q", Choose(Tool::Move)),
@@ -146,7 +153,14 @@ impl Studio {
             ("Add cube", Add),
             ("Duplicate selection", Duplicate),
             ("Reset view", Home),
+            ("Clear normal map", Normal(None)),
+            ("Material clear coat toggle", Coat),
+            ("Material anisotropy toggle", Anisotropic),
             ("Material graph", Dock(3)),
+            ("Camera collision toggle", CameraCollision),
+            ("Camera cinematic acceleration", Smooth),
+            ("Collision debug view", CollisionView),
+            ("Snap to surface below", GroundSnap),
             ("Camera sensitivity cycle", Sensitivity),
             ("Orbit selection toggle", Orbit),
             ("Front view", AxisView(0)),
@@ -156,6 +170,15 @@ impl Studio {
             ("Left view", AxisView(4)),
             ("Right view", AxisView(5)),
             ("Show favorite assets", Filter(3)),
+            ("Lock or unlock object", LockObject),
+            ("Hide or reveal object", HideObject),
+            ("Isolate selected objects", Isolate),
+            ("Show all objects", ShowAll),
+            ("Mark object for group edit", Mark),
+            ("Clear marked objects", ClearMarks),
+            ("Align marked objects on X", Align(0)),
+            ("Align marked objects on Y", Align(1)),
+            ("Align marked objects on Z", Align(2)),
             ("Move hierarchy +X", Family(1)),
             ("Move hierarchy -X", Family(-1)),
             ("Reset panel sizes", ResetPanels),
@@ -264,6 +287,7 @@ impl Studio {
         if self.second == second || self.runtime.is_some() || self.standalone {
             return;
         }
+        self.marked.clear();
         if self.other.is_none() {
             let scene = if cfg!(test) {
                 Scene::default()

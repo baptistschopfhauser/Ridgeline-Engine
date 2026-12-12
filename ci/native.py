@@ -18,6 +18,7 @@ def run(*args, report=None):
 
 (out / 'native.log').write_text(platform.platform() + chr(10))
 run('rustc','-Vv')
+run('cargo','build','--workspace','--release','--frozen')
 run('cargo','test','--workspace','--release','--frozen','--','--include-ignored','--test-threads=1')
 (out / 'benchmark.txt').write_text(platform.platform() + chr(10))
 run('cargo','test','--release','--frozen','measure_editor','--','--ignored','--nocapture',report='benchmark.txt')

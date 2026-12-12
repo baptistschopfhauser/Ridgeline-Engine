@@ -12,6 +12,7 @@ pub(super) struct Flight {
     pub anchor: Option<(i32, i32)>,
     pub pitch: f64,
     pub speed: f64,
+    velocity: [f64; 3],
     views: [Option<View>; 3],
 }
 impl Default for Flight {
@@ -20,6 +21,7 @@ impl Default for Flight {
             anchor: None,
             pitch: 0.6_f64.asin(),
             speed: 18.,
+            velocity: [0.; 3],
             views: [None; 3],
         }
     }
@@ -65,6 +67,7 @@ impl Studio {
                 .any(|(r, _)| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y))
         {
             self.field = None;
+            self.fly.velocity = [0.; 3];
             self.fly.anchor = Some((x, y));
             self.frame.perspective = true;
             let old = self.distance();
@@ -115,14 +118,31 @@ impl Studio {
     }
     pub(super) fn flight_step(&mut self, x: f64, z: f64, y: f64, dt: f64, fast: bool) {
         let len = (x * x + y * y + z * z).sqrt();
-        if len == 0. {
+        let (s, c) = self.angle.sin_cos();
+        let f = self.forward();
+        let speed = self.fly.speed * if fast { 3. } else { 1. } / len.max(1.);
+        let blend = if self.layout.smooth {
+            1. - (-8. * dt).exp()
+        } else {
+            1.
+        };
+        for (i, v) in [c * x, y, s * x].into_iter().enumerate() {
+            self.fly.velocity[i] += blend * ((v + z * f[i]) * speed - self.fly.velocity[i]);
+        }
+        if self.fly.velocity.iter().all(|v| v.abs() < 1e-5) {
             return;
         }
-        let (s, c) = self.angle.sin_cos();
-        let scale = self.fly.speed * dt * if fast { 3. } else { 1. } / len;
-        let f = self.forward();
-        for (i, v) in [c * x, y, s * x].into_iter().enumerate() {
-            self.center[i] += scale * (v + z * f[i]);
+        let delta = self.fly.velocity.map(|v| v * dt);
+        let eye = std::array::from_fn(|i| self.center[i] - self.distance() * f[i]);
+        let t = if self.layout.collide {
+            self.scene
+                .cast_boxes(eye, delta, 0.18, None)
+                .map_or(1., |(_, t)| (t - 0.0001).max(0.))
+        } else {
+            1.
+        };
+        for (v, d) in self.center.iter_mut().zip(delta) {
+            *v += t * d;
         }
         self.keep_above_ground(self.perf.output.1);
         self.repaint = true;
@@ -212,4 +232,19 @@ fn diving_stops_at_eye_clearance() {
         a.flight_step(0., 0., -1., 10., true);
         assert!((a.center[1] + a.distance() * pitch.sin() - 1.2).abs() < 1e-8);
     }
+}
+
+#[test]
+fn smooth_camera_accelerates_and_coasts() {
+    let mut a = Studio::new(super::Scene::default());
+    a.layout.smooth = true;
+    a.perf.output = (800, 450);
+    a.flight_step(1., 0., 0., 0.02, false);
+    let first = a.fly.velocity;
+    a.flight_step(1., 0., 0., 0.02, false);
+    let norm = |v: [f64; 3]| v[0].hypot(v[2]);
+    let top = norm(a.fly.velocity);
+    assert!(norm(first) > 0. && top > norm(first) && top < a.fly.speed);
+    a.flight_step(0., 0., 0., 0.02, false);
+    assert!(norm(a.fly.velocity) < top);
 }

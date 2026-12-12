@@ -68,6 +68,7 @@ impl Studio {
         }
         self.history.push(std::mem::replace(&mut self.scene, s));
         self.redo.clear();
+        self.marked.clear();
         self.sel = 0;
         self.scroll = 0;
         self.repaint = true;

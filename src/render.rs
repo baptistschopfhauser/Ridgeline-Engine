@@ -44,6 +44,7 @@ pub struct Frame {
     test_factory: Option<fn() -> Result<d3d::Gpu, String>>,
     pub backend_error: Option<String>,
     pub perspective: bool,
+    pub collision_view: bool,
     pub drive_pose: Option<([f64; 3], f64)>,
     pub pitch: Option<f64>,
     pub limited: bool,
@@ -64,6 +65,7 @@ pub struct Frame {
 static SPHERE: LazyLock<Mesh> = LazyLock::new(crate::lighting::sphere);
 #[derive(Clone, Copy, Default)]
 struct Material<'a> {
+    normal: Option<&'a Texture>,
     finish: Option<crate::lighting::Finish>,
     lamps: &'a [crate::lighting::Lamp],
     exposure: f32,
@@ -403,6 +405,11 @@ impl Frame {
                 {
                     continue;
                 }
+                let n = if let Some(map) = mat.normal {
+                    mapped_normal(n, world, tri, map, mat.uv, m.clamp)
+                } else {
+                    n
+                };
                 mat.terms = illuminate(m, mat.lamps, mat.exposure, pos, n, v);
             }
             let points: Tri = std::array::from_fn(|i| {
@@ -471,7 +478,11 @@ impl Frame {
         } else {
             self.floor(&cam, drive.map(|d| d.road_x).or(scene.road.then_some(0.)));
         }
+        let visible = |o: &crate::Object| sel.is_none() || !o.surface.hidden;
         for o in &scene.objects {
+            if !visible(o) {
+                continue;
+            }
             if o.surface.pbr.is_some_and(|p| p.sphere) {
                 self.sphere_shadow(&cam, o.position, o.scale);
                 continue;
@@ -495,6 +506,7 @@ impl Frame {
         let lamps: Vec<_> = scene
             .objects
             .iter()
+            .filter(|o| visible(o))
             .filter_map(|o| crate::lighting::Lamp::from(o, cam.origin))
             .take(16)
             .collect();
@@ -503,6 +515,25 @@ impl Frame {
             cache.clear();
         }
         for (i, o) in scene.objects.iter().enumerate() {
+            if !visible(o) {
+                continue;
+            }
+            if self.collision_view && sel.is_some() {
+                let solid = o.surface.collision && o.behavior != crate::runtime::Behavior::Pickup;
+                self.draw(
+                    &cam,
+                    o.position,
+                    o.collision_size(),
+                    o.rotation.to_radians(),
+                    &CUBE,
+                    Material {
+                        color: if solid { 0x42c9a7 } else { 0xdb7764 },
+                        id: i as u32 + 1,
+                        ..Default::default()
+                    },
+                );
+                continue;
+            }
             let mesh = match o.asset.as_ref().and_then(|id| lib.get(id)) {
                 Some(Data::Model(m)) => m,
                 _ => &*CUBE,
@@ -512,11 +543,11 @@ impl Frame {
             } else {
                 mesh
             };
-            let baked = o.surface.graph.and_then(|graph| {
-                if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(graph) {
-                    slot.insert(graph.bake().ok()?);
+            let baked = o.surface.graph.as_ref().and_then(|graph| {
+                if !cache.contains_key(graph) {
+                    cache.insert(graph.clone(), graph.bake().ok()?);
                 }
-                cache.get(&graph)
+                cache.get(graph)
             });
             let texture = baked.or_else(|| match o.texture.as_ref().and_then(|id| lib.get(id)) {
                 Some(Data::Image(t)) => Some(t),
@@ -535,6 +566,10 @@ impl Frame {
                 mesh,
                 Material {
                     texture,
+                    normal: o.surface.normal.as_ref().and_then(|id| match lib.get(id) {
+                        Some(Data::Image(t)) => Some(t),
+                        _ => None,
+                    }),
                     finish: o.surface.pbr,
                     lamps: &lamps,
                     exposure: scene.game.exposure,
@@ -874,4 +909,61 @@ fn gpu_compact_and_wide_picking() {
         }
         assert!(rgb[count..].iter().all(|&x| x == 123));
     }
+}
+
+// One tangent-space sample per triangle, shared with the D3D11 path.
+fn mapped_normal(
+    n: [f32; 3],
+    p: [[f32; 3]; 3],
+    tri: &Tri,
+    map: &Texture,
+    repeat: [f32; 2],
+    clamp: bool,
+) -> [f32; 3] {
+    use crate::lighting::{dot, unit};
+    let uv = |j: usize| [tri[j][3] - tri[0][3], tri[j][4] - tri[0][4]];
+    let [u, v] = uv(1);
+    let [a, b] = uv(2);
+    let det = u * b - a * v;
+    if det.abs() < 1e-9 {
+        return n;
+    }
+    let tangent = unit(std::array::from_fn(|i| {
+        ((p[1][i] - p[0][i]) * b - (p[2][i] - p[0][i]) * v) / det
+    }));
+    let t = unit(std::array::from_fn(|i| tangent[i] - dot(n, tangent) * n[i]));
+    let bit = [
+        n[1] * t[2] - n[2] * t[1],
+        n[2] * t[0] - n[0] * t[2],
+        n[0] * t[1] - n[1] * t[0],
+    ];
+    let idx = |i: usize, size: usize| {
+        let coord = tri.iter().map(|q| q[i + 3]).sum::<f32>() * repeat[i] / 3.;
+        let v = if clamp {
+            coord.clamp(0., 1.)
+        } else {
+            coord.rem_euclid(1.)
+        };
+        ((v * size as f32) as usize).min(size - 1)
+    };
+    let rgb = map.rgb[idx(0, map.w) + (map.h - 1 - idx(1, map.h)) * map.w];
+    let [x, y, z] = [16, 8, 0].map(|s| ((rgb >> s) & 255) as f32 / 127.5 - 1.);
+    unit(std::array::from_fn(|i| {
+        x * t[i] + y * bit[i] * det.signum() + z * n[i]
+    }))
+}
+#[test]
+fn tangent_map_and_missing_uv() {
+    let map = Texture {
+        w: 1,
+        h: 1,
+        rgb: vec![0xffff8080],
+    };
+    let p = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+    let n = [0., 0., 1.];
+    let mut tri = [[0.; 5]; 3];
+    assert_eq!(mapped_normal(n, p, &tri, &map, [1.; 2], false), n);
+    tri[1][3] = 1.;
+    tri[2][4] = 1.;
+    assert!(mapped_normal(n, p, &tri, &map, [1.; 2], false)[0] > 0.99);
 }

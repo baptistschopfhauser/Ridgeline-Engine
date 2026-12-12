@@ -22,15 +22,19 @@ pub enum Data {
     Model(Mesh),
     Image(Texture),
 }
+use std::sync::Arc;
+#[derive(Clone)]
 pub struct Item {
     pub id: String,
     pub name: String,
-    pub data: Data,
+    pub data: Arc<Data>,
     pub path: PathBuf,
-    pub preview: Vec<u32>,
+    pub preview: Arc<Vec<u32>>,
 }
 #[derive(Default)]
 pub struct Library {
+    pub reused: usize,
+    pub duplicates: usize,
     pub signature: u64,
     pub bytes: usize,
     pub items: Vec<Item>,
@@ -72,6 +76,10 @@ impl Library {
         Self::scan_until(root, || false)
     }
     pub fn scan_until(root: &Path, cancel: impl Fn() -> bool) -> Self {
+        Self::rescan(root, cancel, Vec::new())
+    }
+    pub fn rescan(root: &Path, cancel: impl Fn() -> bool, previous: Vec<Item>) -> Self {
+        let mut cache: HashMap<_, _> = previous.into_iter().map(|x| (x.id.clone(), x)).collect();
         let mut lib = Self::default();
         let (files, signature) = inventory(root);
         lib.signature = signature;
@@ -97,16 +105,25 @@ impl Library {
             };
             let id = hash(&bytes);
             if lib.ids.contains_key(&id) {
+                lib.duplicates += 1;
                 continue;
             }
-            let data = match parse(&ext(&path), &bytes) {
-                Ok(x) => x,
-                Err(e) => {
-                    lib.errors.push(format!("{name}: {e}"));
-                    continue;
-                }
-            };
-            used += match &data {
+            let (data, preview) =
+                if let Some(item) = cache.remove(&id).filter(|x| ext(&x.path) == ext(&path)) {
+                    lib.reused += 1;
+                    (item.data, item.preview)
+                } else {
+                    let data = match parse(&ext(&path), &bytes) {
+                        Ok(x) => x,
+                        Err(e) => {
+                            lib.errors.push(format!("{name}: {e}"));
+                            continue;
+                        }
+                    };
+                    let preview = crate::render::preview(&data);
+                    (Arc::new(data), Arc::new(preview))
+                };
+            used += match &*data {
                 Data::Model(m) => {
                     m.tris.len() * 60 + m.embedded.as_ref().map_or(0, |t| t.rgb.len() * 4)
                 }
@@ -117,7 +134,7 @@ impl Library {
                 break;
             }
             lib.bytes = used;
-            let preview = crate::render::preview(&data);
+
             lib.ids.insert(id.clone(), lib.items.len());
             lib.items.push(Item {
                 id,
@@ -842,25 +859,52 @@ fn thousand_assets_move_reimport_and_rebuild() {
     let old = root.join("old");
     let new = root.join("new");
     fs::create_dir_all(&old).unwrap();
-    for i in 0..1000 {
+    let texture = |red: u8| {
+        let mut b = vec![0u8; 18];
+        b[2] = 2;
+        b[12] = 1;
+        b[14] = 1;
+        b[16] = 24;
+        b.extend([0, 0, red]);
+        b
+    };
+    fs::write(old.join("base.tga"), texture(80)).unwrap();
+    for i in 0..999 {
         fs::write(
             old.join(format!("{i:04}.obj")),
             format!("# {i}\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"),
         )
         .unwrap();
     }
-    let ids = |root: &Path| {
-        let lib = Library::scan(root);
-        assert!(lib.errors.is_empty());
-        lib.ids
-            .into_keys()
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-    let original = ids(&root);
-    assert_eq!(original.len(), 1000);
+    let original = Library::scan(&root);
+    assert!(original.errors.is_empty(), "{:?}", original.errors);
+    assert_eq!(original.ids.len(), 1000);
     fs::rename(&old, &new).unwrap();
-    assert_eq!(ids(&root), original);
-    fs::write(new.join("0000.obj"), "v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3\n").unwrap();
-    assert_eq!(ids(&root).intersection(&original).count(), 999);
+    let moved = Library::rescan(&root, || false, original.items);
+    assert_eq!(moved.reused, 1000);
+    assert_eq!(moved.ids, original.ids);
+    fs::write(new.join("base.tga"), texture(125)).unwrap();
+    let changed = Library::rescan(&root, || false, moved.items);
+    assert_eq!(changed.reused, 999);
+    assert_eq!(
+        changed
+            .ids
+            .keys()
+            .filter(|id| original.ids.contains_key(*id))
+            .count(),
+        999
+    );
+    let rebuilt = Library::scan(&root);
+    assert_eq!(changed.ids, rebuilt.ids);
+    assert!(
+        changed
+            .items
+            .iter()
+            .zip(&rebuilt.items)
+            .all(|(a, b)| a.preview == b.preview)
+    );
+    fs::write(new.join("broken.tga"), [0]).unwrap();
+    let failed = Library::rescan(&root, || false, changed.items);
+    assert!(failed.errors.iter().any(|e| e.contains("broken.tga: ")));
     fs::remove_dir_all(root).unwrap();
 }

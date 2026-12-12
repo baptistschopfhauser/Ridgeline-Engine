@@ -146,6 +146,9 @@ impl Studio {
         let Some(o) = self.scene.objects.get(self.sel) else {
             return;
         };
+        if o.surface.locked || o.surface.hidden {
+            return;
+        }
         let (w, h) = self.perf.output;
         let (s, c) = self.angle.sin_cos();
         let (p, q) = self.fly.pitch.sin_cos();

@@ -112,3 +112,74 @@ fn car_length_and_side_differ() {
     assert!(c.overlaps([0., 0., 1.8], [0.2; 3], 0.));
     assert!(!c.overlaps([1.8, 0., 0.], [0.2; 3], 0.));
 }
+
+impl Scene {
+    /// Cast a segment against yaw-oriented collision boxes padded in local space.
+    /// Radius zero gives a ray segment. Starting inside a box permits escape.
+    pub fn cast_boxes(
+        &self,
+        start: [f64; 3],
+        delta: [f64; 3],
+        radius: f64,
+        ignore: Option<u32>,
+    ) -> Option<(u32, f64)> {
+        if !radius.is_finite()
+            || radius < 0.
+            || start.into_iter().chain(delta).any(|x| !x.is_finite())
+        {
+            return None;
+        }
+        self.objects
+            .iter()
+            .filter(|o| {
+                o.surface.collision && o.behavior != Behavior::Pickup && Some(o.id) != ignore
+            })
+            .filter_map(|o| {
+                let (s, c) = o.rotation.to_radians().sin_cos();
+                let rotate = |[x, y, z]: [f64; 3]| [x * c + z * s, y, z * c - x * s];
+                let p = rotate(std::array::from_fn(|i| start[i] - o.position[i]));
+                let d = rotate(delta);
+                let size = o.collision_size();
+                let (mut lo, mut hi) = (f64::NEG_INFINITY, 1f64);
+                for k in 0..3 {
+                    let h = size[k] * 0.5 + radius;
+                    if d[k].abs() < 1e-12 {
+                        if p[k].abs() > h {
+                            return None;
+                        }
+                        continue;
+                    }
+                    let a = (-h - p[k]) / d[k];
+                    let b = (h - p[k]) / d[k];
+                    lo = lo.max(a.min(b));
+                    hi = hi.min(a.max(b));
+                    if lo > hi {
+                        return None;
+                    }
+                }
+                (lo >= 0.).then_some((o.id, lo))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+}
+#[test]
+fn cast_thin_rotated_boxes() {
+    let mut s = Scene::default();
+    s.objects.truncate(1);
+    let o = &mut s.objects[0];
+    o.position = [0.; 3];
+    o.scale = [4., 2., 0.02];
+    o.rotation = 90.;
+    let ray = |s: &Scene, r| {
+        s.cast_boxes([-5., 0., 0.], [100., 0., 0.], r, None)
+            .unwrap()
+            .1
+    };
+    assert!((ray(&s, 0.) - 0.0499).abs() < 1e-8);
+    assert!(ray(&s, 0.2) < ray(&s, 0.));
+    assert!(s.cast_boxes([0.; 3], [100., 0., 0.], 0., None).is_none());
+    assert!(
+        s.cast_boxes([-5., 0., 0.], [100., 0., 0.], 0., Some(s.objects[0].id))
+            .is_none()
+    );
+}
