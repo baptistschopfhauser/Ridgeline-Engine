@@ -159,6 +159,9 @@ impl Studio {
             ("Material graph", Dock(3)),
             ("Camera collision toggle", CameraCollision),
             ("Camera cinematic acceleration", Smooth),
+            #[cfg(windows)]
+            ("Reload D3D11 tile shader", ReloadTiles),
+            ("Sun shadows   Toggle cascades", SunShadows),
             ("Collision debug view", CollisionView),
             ("Snap to surface below", GroundSnap),
             ("Camera sensitivity cycle", Sensitivity),

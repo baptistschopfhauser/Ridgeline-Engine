@@ -201,6 +201,9 @@ enum Action {
     Orbit,
     CameraCollision,
     Smooth,
+    #[cfg(windows)]
+    ReloadTiles,
+    SunShadows,
     CollisionView,
     Inset,
     InsetPick,
@@ -798,6 +801,38 @@ impl Studio {
                 };
                 return;
             }
+            #[cfg(windows)]
+            ReloadTiles => {
+                use std::io::Read;
+                let result = (|| -> Result<(), String> {
+                    let mut src = Vec::new();
+                    if let Some(path) = std::env::var_os("RIDGELINE_TILE_SHADER") {
+                        if !Path::new(&path).is_absolute() {
+                            return Err("Use an absolute RIDGELINE_TILE_SHADER path".into());
+                        }
+                        fs::File::open(path)
+                            .and_then(|f| f.take(262145).read_to_end(&mut src))
+                            .map_err(|e| e.to_string())?;
+                    } else {
+                        src.extend_from_slice(include_bytes!("tiles.hlsl"));
+                    }
+                    self.frame.reload_tiles(&src)
+                })();
+                self.status = match result {
+                    Ok(()) => "D3D11 tile shader reloaded".into(),
+                    Err(e) => format!(
+                        "Reload rejected / {}",
+                        e.lines()
+                            .next()
+                            .unwrap_or("Compile error")
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(140)
+                            .collect::<String>()
+                    ),
+                };
+                return;
+            }
             CollisionView => {
                 self.frame.collision_view = !self.frame.collision_view;
                 self.status = format!("Collision view {}", self.frame.collision_view);
@@ -1190,6 +1225,9 @@ impl Studio {
                         _ => (),
                     }
                 }
+            }
+            SunShadows => {
+                self.scene.game.sun_shadows = !self.scene.game.sun_shadows;
             }
             GroundSnap => {
                 let Some(o) = self.scene.objects.get(self.sel) else {

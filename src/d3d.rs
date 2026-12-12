@@ -264,10 +264,6 @@ impl Gpu {
     pub(super) fn new(warp: bool) -> Result<Self> {
         let mut dev = Com::default();
         let mut ctx = Com::default();
-        let mut shader = Com::default();
-        let mut code = Com::default();
-        let mut err = Com::default();
-        let src = include_bytes!("tiles.hlsl");
         unsafe {
             check(D3D11CreateDevice(
                 null_mut(),
@@ -281,39 +277,8 @@ impl Gpu {
                 null_mut(),
                 &mut ctx.0,
             ))?;
-            let hr = D3DCompile(
-                src.as_ptr(),
-                src.len(),
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                c"main".as_ptr(),
-                c"cs_5_0".as_ptr(),
-                0,
-                0,
-                &mut code.0,
-                &mut err.0,
-            );
-            if hr < 0 && !err.0.is_null() {
-                let p = call!(err, 3, unsafe extern "system" fn(Ptr) -> Ptr);
-                let len = call!(err, 4, unsafe extern "system" fn(Ptr) -> usize);
-                return Err(
-                    String::from_utf8_lossy(std::slice::from_raw_parts(p.cast(), len)).into_owned(),
-                );
-            }
-            check(hr)?;
-            let ptr = call!(code, 3, unsafe extern "system" fn(Ptr) -> Ptr);
-            let len = call!(code, 4, unsafe extern "system" fn(Ptr) -> usize);
-            check(call!(
-                dev,
-                18,
-                unsafe extern "system" fn(Ptr, Ptr, usize, Ptr, *mut Ptr) -> i32,
-                ptr,
-                len,
-                null_mut(),
-                &mut shader.0
-            ))?;
         }
+        let shader = create_shader(&dev, include_bytes!("tiles.hlsl"))?;
         Ok(Self {
             #[cfg(test)]
             simulate_loss: false,
@@ -555,4 +520,95 @@ impl Gpu {
         }
         Ok(())
     }
+}
+
+type Bytecode = std::sync::Arc<[u8]>;
+fn shader_bytes(src: &[u8]) -> Result<Bytecode> {
+    use sha2::{Digest, Sha256};
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<[u8; 32], Bytecode>>> = OnceLock::new();
+    if src.is_empty() || src.len() > 262144 {
+        return Err("Shader must contain 1 to 262144 bytes".into());
+    }
+    let key: [u8; 32] = Sha256::digest(src).into();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| "Shader cache unavailable")?;
+    if let Some(bytes) = cache.get(&key) {
+        return Ok(bytes.clone());
+    }
+    let mut code = Com::default();
+    let mut err = Com::default();
+    // The source slice stays live during compilation. Copy the blob before releasing COM.
+    let bytes: Bytecode = unsafe {
+        let hr = D3DCompile(
+            src.as_ptr(),
+            src.len(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            c"main".as_ptr(),
+            c"cs_5_0".as_ptr(),
+            0,
+            0,
+            &mut code.0,
+            &mut err.0,
+        );
+        if hr < 0 && !err.0.is_null() {
+            let p = call!(err, 3, unsafe extern "system" fn(Ptr) -> Ptr);
+            let len = call!(err, 4, unsafe extern "system" fn(Ptr) -> usize);
+            return Err(
+                String::from_utf8_lossy(std::slice::from_raw_parts(p.cast(), len)).into_owned(),
+            );
+        }
+        check(hr)?;
+        let ptr = call!(code, 3, unsafe extern "system" fn(Ptr) -> Ptr);
+        let len = call!(code, 4, unsafe extern "system" fn(Ptr) -> usize);
+
+        std::slice::from_raw_parts(ptr.cast::<u8>(), len).into()
+    };
+    if cache.len() >= 8 {
+        cache.clear();
+    }
+    cache.insert(key, bytes.clone());
+    Ok(bytes)
+}
+fn create_shader(dev: &Com, src: &[u8]) -> Result<Com> {
+    let code = shader_bytes(src)?;
+    let mut shader = Com::default();
+    unsafe {
+        check(call!(
+            dev,
+            18,
+            unsafe extern "system" fn(Ptr, Ptr, usize, Ptr, *mut Ptr) -> i32,
+            code.as_ptr().cast_mut().cast(),
+            code.len(),
+            null_mut(),
+            &mut shader.0
+        ))?;
+    }
+    Ok(shader)
+}
+impl Gpu {
+    pub(super) fn reload(&mut self, src: &[u8]) -> Result<()> {
+        let next = create_shader(&self.dev, src)?;
+        self.shader = next;
+        Ok(())
+    }
+}
+#[test]
+fn cached_reload_preserves_working_kernel() {
+    let src = include_bytes!("tiles.hlsl");
+    let a = shader_bytes(src).unwrap();
+    let b = shader_bytes(src).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&a, &b));
+    let mut gpu = Gpu::new(true).unwrap();
+    let old = gpu.shader.0;
+    assert!(gpu.reload(b"broken shader").is_err());
+    assert_eq!(gpu.shader.0, old);
+    let mut edited = src.to_vec();
+    edited.extend_from_slice(b"\n// revision");
+    gpu.reload(&edited).unwrap();
+    assert!(!gpu.shader.0.is_null());
 }

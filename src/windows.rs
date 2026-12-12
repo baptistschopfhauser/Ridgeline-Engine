@@ -484,6 +484,64 @@ fn editor_snapshot() {
         GdiFlush();
         let buf = std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize);
         fs::write("target/editor.bgra", buf).unwrap();
+        // Compare the actual composited viewport, including the gizmo, not just its buffers.
+        let mut check = Studio::new(Scene::default());
+        check.lib = Library::scan(root);
+        check.frame.set_gpu(true);
+        if check.frame.gpu_active() {
+            for scene in [Action::Demo, Action::District] {
+                check.act(scene);
+                check.perf = Default::default();
+                for scale in [100, 75, 50] {
+                    check.perf.cycle();
+                    for tool in [Tool::Move, Tool::Scale, Tool::Rotate] {
+                        let mut reference = Vec::new();
+                        let mut picks = Vec::new();
+                        for gpu in [false, true] {
+                            if check.frame.gpu_active() != gpu {
+                                check.act(Action::RendererSwitch);
+                            }
+                            check.act(Action::Choose(tool));
+                            check.draw(Canvas(dc), w, h);
+                            GdiFlush();
+                            assert_eq!(check.frame.gpu_active(), gpu);
+                            let (width, height) = check.perf.output;
+                            assert_eq!(check.frame.w, width * scale / 100);
+                            let all =
+                                std::slice::from_raw_parts(data.cast::<u32>(), (w * h) as usize);
+                            let mut view = Vec::new();
+                            let mut hits = Vec::new();
+                            for y in 12..height - 46 {
+                                let start =
+                                    (y + check.top as usize) * w as usize + check.left as usize;
+                                view.extend_from_slice(&all[start..start + width]);
+                                if y % 7 == 0 {
+                                    for x in (0..width).step_by(7) {
+                                        hits.push(check.perf.pick(&check.frame, x, y));
+                                    }
+                                }
+                            }
+                            assert!(hits.iter().any(Option::is_some));
+                            if gpu {
+                                let diff =
+                                    view.iter().zip(&reference).filter(|(a, b)| a != b).count();
+                                assert!(
+                                    diff < view.len() / 100,
+                                    "{scale}% compositor differences {diff}"
+                                );
+                                assert!(
+                                    hits.iter().zip(&picks).filter(|(a, b)| a != b).count()
+                                        < hits.len() / 200
+                                );
+                            } else {
+                                reference = view;
+                                picks = hits;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         app.right_press(600, 400);
         app.look(500, 280);
         app.center = [0., 4., -10.];

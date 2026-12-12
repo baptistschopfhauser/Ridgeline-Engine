@@ -1,4 +1,4 @@
-use super::render::Frame;
+use super::viewport::{Presentation, Renderer};
 use std::collections::VecDeque;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -13,7 +13,7 @@ pub struct Performance {
     pressure: i32,
     pub samples: VecDeque<f32>,
     pub output: (usize, usize),
-    pub pixels: Vec<u32>,
+    pub presentation: Presentation,
     pub expanded: bool,
 }
 impl Default for Performance {
@@ -24,7 +24,7 @@ impl Default for Performance {
             pressure: 0,
             samples: VecDeque::with_capacity(90),
             output: (0, 0),
-            pixels: vec![],
+            presentation: Default::default(),
             expanded: false,
         }
     }
@@ -85,20 +85,9 @@ impl Performance {
             (h * self.percent / 100).max(1),
         )
     }
-    pub fn update(&mut self, f: &Frame, dim: (usize, usize)) {
+    pub fn update(&mut self, f: &impl Renderer, dim: (usize, usize)) {
         self.output = dim;
-        if (f.w, f.h) == dim {
-            return;
-        }
-        let (w, h) = dim;
-        self.pixels.resize(w * h, 0);
-        let cols: Vec<_> = (0..w).map(|i| i * f.w / w).collect();
-        for (y, row) in self.pixels.chunks_exact_mut(w).enumerate() {
-            let base = y * f.h / h * f.w;
-            for (p, &x) in row.iter_mut().zip(&cols) {
-                *p = f.rgb[base + x]
-            }
-        }
+        f.prepare(&mut self.presentation, dim);
     }
     pub fn pick(&self, f: &impl super::viewport::Renderer, x: usize, y: usize) -> Option<usize> {
         f.pick(self.output, x, y)

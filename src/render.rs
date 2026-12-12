@@ -5,6 +5,8 @@ mod bay_render;
 mod d3d;
 #[path = "ground.rs"]
 mod ground;
+#[path = "shadows.rs"]
+mod shadows;
 use super::assets::{Data, Library, Mesh, Texture, Tri};
 use crate::{Drive, Scene};
 use std::sync::LazyLock;
@@ -33,6 +35,8 @@ f 5/1 8/2 4/3 1/4",
 });
 #[derive(Default)]
 pub struct Frame {
+    shadows: shadows::Maps,
+    pub shadow_overflow: bool,
     graph_cache: std::collections::HashMap<crate::graph::Graph, Texture>,
     #[cfg(windows)]
     gpu: Option<d3d::Gpu>,
@@ -184,7 +188,8 @@ impl Frame {
         0
     }
     pub fn allocated_bytes(&self) -> usize {
-        4 * (self.rgb.capacity() + self.depth.capacity() + self.ids.capacity())
+        self.shadows.bytes()
+            + 4 * (self.rgb.capacity() + self.depth.capacity() + self.ids.capacity())
     }
     pub fn editor() -> Self {
         Self {
@@ -410,7 +415,15 @@ impl Frame {
                 } else {
                     n
                 };
-                mat.terms = illuminate(m, mat.lamps, mat.exposure, pos, n, v);
+                mat.terms = illuminate(
+                    m,
+                    mat.lamps,
+                    mat.exposure,
+                    pos,
+                    n,
+                    v,
+                    self.shadows.visibility(pos, mat.id),
+                );
             }
             let points: Tri = std::array::from_fn(|i| {
                 cam.vertex(world[i], [tri[i][3] * mat.uv[0], tri[i][4] * mat.uv[1]])
@@ -478,8 +491,16 @@ impl Frame {
         } else {
             self.floor(&cam, drive.map(|d| d.road_x).or(scene.road.then_some(0.)));
         }
+        self.shadow_overflow = !self.shadows.build(scene, lib, origin, sel.is_some());
+        let cast = scene.game.sun_shadows && !self.shadow_overflow;
+        if cast {
+            self.shade_floor(&cam);
+        }
         let visible = |o: &crate::Object| sel.is_none() || !o.surface.hidden;
         for o in &scene.objects {
+            if cast {
+                break;
+            }
             if !visible(o) {
                 continue;
             }
@@ -966,4 +987,14 @@ fn tangent_map_and_missing_uv() {
     tri[1][3] = 1.;
     tri[2][4] = 1.;
     assert!(mapped_normal(n, p, &tri, &map, [1.; 2], false)[0] > 0.99);
+}
+
+#[cfg(windows)]
+impl Frame {
+    pub fn reload_tiles(&mut self, src: &[u8]) -> Result<(), String> {
+        self.gpu
+            .as_mut()
+            .ok_or("Enable D3D11 with F8 first")?
+            .reload(src)
+    }
 }

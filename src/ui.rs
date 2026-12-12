@@ -142,18 +142,17 @@ impl Studio {
             self.perf.record(self.ms);
             self.repaint = false;
         }
-        g.image(
-            left,
-            top,
-            dim.0,
-            dim.1,
-            if render_size == dim {
-                &self.frame.rgb
-            } else {
-                &self.perf.pixels
-            },
-        );
+        self.frame.present(&self.perf.presentation, &g, left, top);
         self.widget_image(&g);
+        if self.frame.shadow_overflow && !self.standalone {
+            g.soft(left + 12, bottom - 72, 300, 26, BASE);
+            g.text(
+                left + 20,
+                bottom - 68,
+                ACCENT,
+                "Sun shadow budget exceeded / contacts",
+            );
+        }
         if !play
             && !immersive
             && self.inspect.is_none()
@@ -178,7 +177,9 @@ impl Studio {
             g.block(x - 2, y - 26, 236, 172, BASE);
             g.text(x + 6, y - 22, ACCENT, "TOP   /   Click to select");
             g.text(x + 210, y - 22, TEXT, "X");
-            g.image(x, y, 232, 144, &f.rgb);
+            let mut target = viewport::Presentation::default();
+            f.prepare(&mut target, (232, 144));
+            f.present(&target, &g, x, y);
             self.buttons.push((rect(x, y - 26, 232, 26), Inset));
             self.buttons.push((rect(x, y, 232, 144), InsetPick));
         }
@@ -696,7 +697,7 @@ impl Studio {
                     &format!(
                         "Render {:.2} ms   Host buffers {:.1} MiB",
                         self.render_ms,
-                        (self.frame.buffer_bytes() + self.perf.pixels.capacity() * 4) as f32
+                        (self.frame.buffer_bytes() + self.perf.presentation.bytes()) as f32
                             / 1048576.
                     ),
                 );

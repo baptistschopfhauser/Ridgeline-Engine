@@ -1,5 +1,7 @@
 # Ridgeline Engine
 
+**[Renderer update](RENDERER.md)** | Ctrl+P > Sun shadows to toggle directional shadows.
+
 **[Follow-up controls, tests and compatibility](FOLLOWUP.md)**
 
 A native 3D game engine and scene editor written in Rust. Build a scene, fly through it, and press **F5** to play it without leaving the editor.

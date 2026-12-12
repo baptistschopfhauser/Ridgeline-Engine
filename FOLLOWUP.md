@@ -1,5 +1,7 @@
 # Ridgeline 0.16 follow-up
 
+**[Renderer update](RENDERER.md)** | Ctrl+P > Sun shadows to toggle directional shadows.
+
 This build keeps the 0.16 version and the original release tag intact. Use a copy of your project. Older builds cannot read the new variable-length graphs and may discard new editor flags when saving.
 
 ## Try the changes
@@ -34,10 +36,10 @@ Custom wiring accepts 2 to 32 nodes. Inputs must refer to compatible earlier nod
 
 ## Verification and limits
 
-The Windows run passed 91 tests across the library, editor, kernel and documentation. Clippy passed with warnings denied.
+The latest Windows run passed 96 tests across the library, editor, kernel and documentation. Clippy passed with warnings denied.
 
 Run `python ci/native.py` from the repository with frozen Rust dependencies. Set RIDGELINE_REQUIRE_GPU=1 for hardware checks and RIDGELINE_TEST_COPY to a private fixture root for the legacy project test. The script now builds the executable before launching it. Run `cargo test --release --frozen --bin openworld-engine scene_handles -- --ignored --nocapture` separately to measure process handles. An isolated Windows run recorded 127 handles before and after 1,000 cycles. This checks process handles only.
 
 The asset watcher rescans metadata and hashes files. Unchanged bytes and format reuse decoded data and previews in memory. A failed refresh retains the prior library. Changed hashes still require explicit relinking. The 1,000-file check compares an incremental refresh with an empty-cache rebuild. A separate scene test covers shared color and normal references.
 
-The Windows CPU editor remains the primary target. D3D11 is experimental. Native Linux, hosted CI, real device loss, physical monitor transitions and manual DPI testing remain unverified. wgpu, DX12, Vulkan, Rapier, full docking, ECS migration, cascaded shadows, advanced asset formats and a visual node canvas remain open. See DEVELOPMENT_BACKLOG.csv for the individual acceptance conditions.
+The Windows CPU editor remains the primary target. D3D11 is experimental. Native Linux, hosted CI, real device loss, physical monitor transitions and manual DPI testing remain unverified. wgpu, DX12, Vulkan, Rapier, full docking, ECS migration, per-pixel shadowing, advanced asset formats and a visual node canvas remain open. See DEVELOPMENT_BACKLOG.csv for the individual acceptance conditions.

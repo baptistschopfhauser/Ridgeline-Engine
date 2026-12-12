@@ -12,6 +12,8 @@ pub enum Behavior {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default, Deserialize, Serialize)]
 pub struct Game {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sun_shadows: bool,
     #[serde(default)]
     pub bay: bool,
     #[serde(default)]

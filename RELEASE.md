@@ -1,5 +1,7 @@
 # Ridgeline Engine 0.16.0 | Windows follow-up
 
+**[Renderer update](RENDERER.md)** | Ctrl+P > Sun shadows to toggle directional shadows.
+
 **[Follow-up controls, tests and compatibility](FOLLOWUP.md)**
 
 12 December 2026

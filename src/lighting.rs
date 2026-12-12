@@ -131,7 +131,15 @@ impl Terms {
         result
     }
 }
-pub(crate) fn illuminate(m: Finish, lamps: &[Lamp], ev: f32, pos: V, mut n: V, v: V) -> Terms {
+pub(crate) fn illuminate(
+    m: Finish,
+    lamps: &[Lamp],
+    ev: f32,
+    pos: V,
+    mut n: V,
+    v: V,
+    sun: f32,
+) -> Terms {
     if dot(n, v) < 0. {
         n = n.map(|x| -x);
     }
@@ -189,7 +197,7 @@ pub(crate) fn illuminate(m: Finish, lamps: &[Lamp], ev: f32, pos: V, mut n: V, v
             t.add[i] += e * spec * (f + 0.04 * (1. - m.metallic) * (1. - f));
         }
     };
-    add(unit([-0.46, 0.82, 0.33]), [2.4, 2.25, 2.1]);
+    add(unit([-0.46, 0.82, 0.33]), [2.4, 2.25, 2.1].map(|v| v * sun));
     for lamp in lamps {
         if lamp.kind == Kind::Sun {
             add(lamp.dir.map(|x| -x), lamp.color);

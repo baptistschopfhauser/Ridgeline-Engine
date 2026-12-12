@@ -608,3 +608,48 @@ fn camera_wall_and_surface_snap() {
     a.flight_step(0., 1., 0., 1., false);
     assert!(a.center[2] + 10. > 0.2 && a.center[2] + 10. < 0.3);
 }
+
+#[test]
+fn shadow_comparison() {
+    let mut a = Studio::new(levels::lab());
+    let mut cpu = render::Frame::editor();
+    let mut gpu = render::Frame::editor();
+    #[cfg(windows)]
+    gpu.set_gpu(true);
+    let size = (960, 540);
+    let view = ([0., 0.7, -16.], -0.5, 33.);
+    let mut before = vec![];
+    for enabled in [false, true] {
+        if enabled {
+            a.act(Action::SunShadows);
+        }
+        assert_eq!(a.scene.game.sun_shadows, enabled);
+        let data = serde_json::to_vec(&a.scene).unwrap();
+        let scene: Scene = serde_json::from_slice(&data).unwrap();
+        assert_eq!(scene.game.sun_shadows, enabled);
+        for f in [&mut cpu, &mut gpu] {
+            f.scene(size, &scene, &a.lib, view, Some(0), None);
+            assert!(!f.shadow_overflow);
+        }
+        if cfg!(windows) && std::env::var_os("RIDGELINE_REQUIRE_GPU").is_some() {
+            assert!(gpu.gpu_active());
+        }
+        assert!(cpu.ids.iter().zip(&gpu.ids).filter(|(a, b)| a != b).count() < 520);
+        assert!(cpu.rgb.iter().zip(&gpu.rgb).filter(|(a, b)| a != b).count() < 5184);
+        if enabled {
+            assert!(cpu.rgb.iter().zip(&before).filter(|(a, b)| a != b).count() > 1500);
+        }
+        before = cpu.rgb.clone();
+        fs::create_dir_all("target/evidence").unwrap();
+        fs::write(
+            format!("target/evidence/shadows-{enabled}.bgra"),
+            cpu.rgb
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    }
+    a.act(Action::Undo);
+    assert!(!a.scene.game.sun_shadows);
+}

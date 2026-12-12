@@ -36,7 +36,7 @@ The full checklist below separates tests that passed locally from implementation
 | 0.15 - Assets | Favorites, failed refresh protection and bulk fixture. | Persistent dependency cache and format coverage. |
 | 0.16 - Graph | [Four presets](docs/graph.png), live texture bake, persistence and source generation. | Visual wiring, WGSL compilation, shader diagnostics and advanced shading. |
 
-The Windows follow-up passed 91 tests, up from 79 at the original 0.16 tag. See [the follow-up checks](FOLLOWUP.md) for subsequent changes. The individual checks below describe the shipped subset. Passing a fixture review does not complete the other tasks in that milestone.
+The Windows renderer build passed 96 tests, up from 79 at the original 0.16 tag. See [the follow-up checks](FOLLOWUP.md) for subsequent changes. The individual checks below describe the shipped subset. Passing a fixture review does not complete the other tasks in that milestone.
 
 Git records v0.8.0 at b91941f, RC1 work at 12ed03f and the README at b155481. The local origin/main reference pointed to b155481 at review time.
 
@@ -63,7 +63,7 @@ The benchmark renders at 1480 × 720 before scaling. It uses one warmup, 64 samp
 
 ## After acceptance — first GPU delivery
 
-1. Decouple presentation from the CPU pixel array. Keep an explicit CPU recovery option and verify that it still opens existing scenes.
+1. Retain the renderer presentation interface. Keep an explicit CPU recovery option and verify that it still opens existing scenes.
 2. On a connected branch, resolve wgpu and a native surface prototype. Record adapter names, features and failure diagnostics on Windows DX12 and Linux Vulkan.
 3. Render a textured mesh with depth, then the road and the complete demo. Compare UV orientation, camera projections and selection IDs with CPU captures.
 4. Test resize, minimize, DPI changes, stale picks after a scene switch, shader reload and device loss. Run City Run in both editor and player.
@@ -71,7 +71,7 @@ The benchmark renders at 1480 × 720 before scaling. It uses one warmup, 64 samp
 
 ## Reading the backlog
 
-The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 5 rows are done, 40 are in progress, 2 are blocked and 66 are planned. Work packages vary in size, so row counts do not measure percentage completion.
+The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 6 rows are done, 39 are in progress, 2 are blocked and 66 are planned. Work packages vary in size, so row counts do not measure percentage completion.
 
 The CSV is the working queue. Maintain stable IDs and update status, evidence and notes together. Independent checks and prototypes can proceed early. Close a milestone only after all its dependencies and its separate acceptance review pass.
 
@@ -129,10 +129,10 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 
 ### 0.9 · GPU viewport and player
 
-- [ ] **0.9-1** *In progress* — Define a renderer interface with scene snapshots, camera, resize, picking and timing. Keep the CPU renderer selectable for comparison and recovery. [Evidence](src/viewport.rs)
+- [x] **0.9-1** Define a renderer interface with scene snapshots, camera, resize, picking and timing. Keep the CPU renderer selectable for comparison and recovery. [Evidence](src/viewport.rs)
   - [x] Pass immutable scene, library, camera, selected object and output dimensions to the CPU backend.
   - [x] Test scaled picking after resize and report elapsed time and buffer allocation.
-  - [ ] Remove direct CPU pixel dependencies from UI presentation.
+  - [x] Present the main viewport and inset through Renderer, with scaled overlay regions matching the pick coordinates.
   - [x] Switch via F8 and test CPU recovery on workload overflow.
   - [x] Force and verify fallback after GPU initialization failure.
 - [ ] **0.9-2** *Blocked* — Prototype wgpu and WGSL on native windows. Prove DirectX 12 on Windows and Vulkan on Linux. Test winit before replacing platform event loops. [Evidence](Cargo.toml)
@@ -142,13 +142,15 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.9-3** *In progress* - Implement vertex and index buffers, depth testing, texture sampling, camera uniforms, ground, road, selection IDs, outlines and gizmo overlays. [Evidence](src/render.rs)
   - [x] Compare textured editor and Play frames against CPU colors and picking IDs.
   - [ ] Verify indexed geometry and camera uniforms.
-  - [ ] Draw the road and ground. Compare object IDs, outlines and gizmos at three render scales.
+  - [x] Compare Windows CPU and D3D11 composited views and sampled IDs on Demo and City Run with all three gizmos at 100%, 75% and 50%. [Evidence](src/windows.rs)
+  - [ ] Draw the ground and road natively on the GPU.
 - [ ] **0.9-4** *In progress* - Add GPU resource ownership, asynchronous staging, shader cache and hot reload. Introduce a render graph, compute pass, GPU timestamps and device recovery. [Evidence](src/viewport.rs)
   - [x] Pack color and picking into four bytes per pixel for up to 255 draw IDs. Verify wide fallback and report readback in the profiler.
   - [x] Reuse GPU buffers and dispatch a tiled compute shader.
   - [x] Simulate repeated device loss, compare CPU pixels and picks, and bound automatic restart attempts.
   - [ ] Track GPU resource lifetimes and asynchronous uploads.
-  - [ ] Test shader caching, hot reload, GPU timing and recovery after device loss.
+  - [x] Cache HLSL bytecode by source digest and explicitly reload it. Reject compile errors without replacing the active shader. [Evidence](src/d3d.rs)
+  - [ ] Validate physical device loss and recovery.
 
 - [ ] **0.9-G** Release review. Demo and City Run run in editor and player on both backends. Compare screenshots and picks at three scales. Exercise resize, minimize, device failure and CPU fallback.
 
@@ -216,7 +218,8 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [ ] Per-pixel normal maps, filtered sampling and shared material instances.
 - [ ] **0.12-3** *In progress* - Add directional, point, spot and area lights, image-based lighting, reflection probes, dynamic and cascaded shadows, contact shadows and ambient occlusion.
   - [x] Render sun, point, spot and four-sample area lighting, analytic sky and ground contacts. [Evidence](src/lighting.rs)
-  - [ ] IBL, reflection probes, dynamic shadow maps, cascades and scene AO.
+  - [x] Rasterize and blend two directional depth maps for the ground and PBR triangles. Test moving objects and budget fallback. [Evidence](src/shadows.rs)
+  - [ ] IBL, probes, local light shadow maps, per-pixel receivers and scene AO.
 - [ ] **0.12-4** Build a Forward+ path. Prototype deferred lighting against the same test scenes and document the cost of each path.
 
 - [ ] **0.12-G** *In progress* - Release review. Capture a material sphere grid and indoor and outdoor lighting tests. Moving lights update correctly, shadow seams stay within agreed visual tolerances and GPU times are recorded.

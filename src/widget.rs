@@ -183,15 +183,13 @@ impl Studio {
         let (x0, y0) = ((cx - 108).max(l), (cy - 108).max(t));
         let (x1, y1) = ((cx + 108).min(r), (cy + 108).min(b));
         let width = (x1 - x0) as usize;
-        let src = if (self.frame.w, self.frame.h) == (w, h) {
-            &self.frame.rgb
-        } else {
-            &self.perf.pixels
-        };
-        let mut buf = Vec::with_capacity(width * (y1 - y0) as usize);
-        for y in y0..y1 {
-            let start = (y - t) as usize * w + (x0 - l) as usize;
-            buf.extend_from_slice(&src[start..start + width])
+        let mut buf = self.frame.region(
+            &self.perf.presentation,
+            ((x0 - l) as usize, (y0 - t) as usize),
+            (width, (y1 - y0) as usize),
+        );
+        if buf.is_empty() {
+            return;
         }
         let active = self
             .drag
