@@ -1,0 +1,530 @@
+#[path = "ground.rs"]
+mod ground;
+use super::assets::{Data, Library, Mesh, Texture, Tri};
+use crate::{Drive, Scene};
+use std::sync::LazyLock;
+static CUBE: LazyLock<Mesh> = LazyLock::new(|| {
+    super::assets::obj(
+        "v -1 -1 -1
+v 1 -1 -1
+v 1 1 -1
+v -1 1 -1
+v -1 -1 1
+v 1 -1 1
+v 1 1 1
+v -1 1 1
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+f 4/1 3/2 2/3 1/4
+f 5/1 6/2 7/3 8/4
+f 1/1 2/2 6/3 5/4
+f 8/1 7/2 3/3 4/4
+f 2/1 3/2 7/3 6/4
+f 5/1 8/2 4/3 1/4",
+    )
+    .unwrap()
+});
+#[derive(Default)]
+pub struct Frame {
+    pub perspective: bool,
+    pub drive_pose: Option<([f64; 3], f64)>,
+    pub pitch: Option<f64>,
+    pub limited: bool,
+    budget: usize,
+    selection: u32,
+    bounds: [usize; 4],
+    inv: f32,
+    pub rgb: Vec<u32>,
+    pub w: usize,
+    pub h: usize,
+    depth: Vec<f32>,
+    pub ids: Vec<u32>,
+    pub visible: usize,
+    pub culled: usize,
+    pub tris: usize,
+    pub proxies: usize,
+}
+struct Material<'a> {
+    tilt: [f64; 2],
+    texture: Option<&'a Texture>,
+    uv: [f32; 2],
+    tint: Option<u32>,
+    color: u32,
+    id: u32,
+}
+struct Camera {
+    tilt: (f32, f32),
+    inv: f32,
+    origin: [f64; 3],
+    s: f32,
+    c: f32,
+    k: f32,
+}
+impl Camera {
+    fn vertex(&self, [x, y, z]: [f32; 3], uv: [f32; 2]) -> [f32; 5] {
+        let f = self.c * z - self.s * x;
+        [
+            self.c * x + self.s * z,
+            self.tilt.0 * f - self.tilt.1 * y,
+            self.tilt.1 * f + self.tilt.0 * y,
+            uv[0],
+            uv[1],
+        ]
+    }
+    fn screen(&self, [x, y, z, u, v]: [f32; 5], w: usize, h: usize) -> [f32; 5] {
+        let inv_w = 1. / (1. - self.inv * z).max(0.08);
+        [
+            w as f32 * 0.5 + self.k * x * inv_w,
+            h as f32 * 0.5 + self.k * y * inv_w,
+            z * inv_w,
+            u * inv_w,
+            v * inv_w,
+        ]
+    }
+    // Clip in camera space before division, preserving attributes at intersections.
+    fn clip(&self, input: &[[f32; 5]], out: &mut [[f32; 5]; 6]) -> usize {
+        let mut n = 0;
+        let mut prev = input[input.len() - 1];
+        for &p in input {
+            let inside = p[2] * self.inv <= 0.92;
+            if inside != (prev[2] * self.inv <= 0.92) {
+                let t = (0.92 / self.inv - prev[2]) / (p[2] - prev[2]);
+                out[n] = std::array::from_fn(|j| prev[j] + t * (p[j] - prev[j]));
+                n += 1
+            }
+            if inside {
+                out[n] = p;
+                n += 1
+            }
+            prev = p
+        }
+        n
+    }
+}
+fn shade(c: u32, f: u32) -> u32 {
+    ((((c & 0xff00ff) * f) >> 8) & 0xff00ff) | ((((c & 0xff00) * f) >> 8) & 0xff00)
+}
+impl Frame {
+    pub fn editor() -> Self {
+        Self {
+            perspective: true,
+
+            ..Self::default()
+        }
+    }
+    fn reset(&mut self, w: usize, h: usize) {
+        self.limited = false;
+        self.budget = (w * h * 20).clamp(1_000_000, 100_000_000);
+        self.w = w;
+        self.h = h;
+        let n = w * h;
+        self.rgb.resize(n, 0);
+        self.depth.resize(n, 0.);
+        self.ids.resize(n, 0);
+        self.depth.fill(f32::NEG_INFINITY);
+        self.ids.fill(0);
+        self.visible = 0;
+        self.culled = 0;
+        self.tris = 0;
+        self.proxies = 0;
+    }
+    fn raster(&mut self, [a, b, c]: Tri, mat: &Material, light: u32) {
+        let (u, v, r, s) = (b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]);
+        let area = u * s - v * r;
+        if area.abs() < 0.001 {
+            return;
+        }
+        let bounds = |i: usize, n: usize| {
+            (a[i].min(b[i]).min(c[i]) as usize)..((a[i].max(b[i]).max(c[i]).ceil() as usize).min(n))
+        };
+        let xs = bounds(0, self.w);
+        if xs.is_empty() {
+            return;
+        }
+        let solid = shade(mat.color, light);
+        let ys = bounds(1, self.h);
+        let work = xs.len() * ys.len();
+        if work > self.budget {
+            self.limited = true;
+            return;
+        }
+        self.budget -= work;
+        if mat.id == self.selection && mat.id != 0 {
+            self.bounds[0] = self.bounds[0].min(xs.start);
+            self.bounds[1] = self.bounds[1].min(ys.start);
+            self.bounds[2] = self.bounds[2].max(xs.end);
+            self.bounds[3] = self.bounds[3].max(ys.end);
+        }
+        let inv_area = area.recip();
+        // Restrict large triangles to the span crossing each pixel row.
+        let edges = [(a, b), (b, c), (c, a)].map(|(from, to)| {
+            let (lo, hi) = if from[1] < to[1] {
+                (from, to)
+            } else {
+                (to, from)
+            };
+            (lo[1], hi[1], lo[0], (hi[0] - lo[0]) / (hi[1] - lo[1]))
+        });
+        for y in ys {
+            let dy = y as f32 + 0.5 - a[1];
+            let mut range = xs.clone();
+            if xs.len() > 40 {
+                let scan = y as f32 + 0.5;
+                let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
+                for (low, high, x, slope) in edges {
+                    if scan >= low && scan < high {
+                        let at = x + (scan - low) * slope;
+                        left = left.min(at);
+                        right = right.max(at);
+                    }
+                }
+                if left <= right {
+                    range.start = range.start.max((left - 1.) as usize);
+                    range.end = range.end.min((right + 2.) as usize);
+                }
+            }
+            for x in range {
+                let dx = x as f32 + 0.5 - a[0];
+                let l = (dx * s - dy * r) * inv_area;
+                let m = (dy * u - dx * v) * inv_area;
+                if l < -0.00001 || m < -0.00001 || l + m > 1.00001 {
+                    continue;
+                }
+                let at = y * self.w + x;
+                let interp = |i: usize| a[i] + l * (b[i] - a[i]) + m * (c[i] - a[i]);
+                let z = interp(2);
+                if z <= self.depth[at] {
+                    continue;
+                }
+                let color = if let Some(t) = mat.texture {
+                    let idx =
+                        |uv: f32, n: usize| (((uv - uv.floor()) * n as f32) as usize).min(n - 1);
+                    let w = 1. / (1. + self.inv * z).max(0.000001);
+                    let p =
+                        t.rgb[idx(interp(3) * w, t.w) + (t.h - 1 - idx(interp(4) * w, t.h)) * t.w];
+                    if p >> 24 < 128 {
+                        continue;
+                    }
+                    let color = if let Some(tint) = mat.tint {
+                        let channel = |shift: u32| {
+                            (((p >> shift) & 255) * ((tint >> shift) & 255) / 255) << shift
+                        };
+                        channel(0) | channel(8) | channel(16)
+                    } else {
+                        p
+                    };
+                    shade(color, light)
+                } else {
+                    solid
+                };
+                self.depth[at] = z;
+                self.ids[at] = mat.id;
+                self.rgb[at] = color;
+            }
+        }
+    }
+    fn draw(
+        &mut self,
+        cam: &Camera,
+        position: [f64; 3],
+        size: [f64; 3],
+        angle: f64,
+        mesh: &Mesh,
+        mat: Material,
+    ) {
+        let offset: [f32; 3] = std::array::from_fn(|i| (position[i] - cam.origin[i]) as f32);
+        let scale = size.map(|v| v as f32);
+        let [x, y, z, _, _] = cam.vertex(offset, [0.; 2]);
+        let sphere = scale.iter().map(|x| x * x).sum::<f32>().sqrt() * 0.5;
+        let far_w = (1. - (z - sphere) * cam.inv).max(0.08);
+        if (z - sphere) * cam.inv > 0.92
+            || (x.abs() - sphere) * cam.k > self.w as f32 * 0.5 * far_w
+            || (y.abs() - sphere) * cam.k > self.h as f32 * 0.5 * far_w
+        {
+            self.culled += 1;
+            return;
+        }
+        let radius = sphere * cam.k / (1. - cam.inv * (z + sphere)).max(0.08);
+        self.visible += 1;
+        let mesh = if mesh.tris.len() > 32 && (radius < 9. || self.tris + mesh.tris.len() > 500000)
+        {
+            self.proxies += 1;
+            &*CUBE
+        } else {
+            mesh
+        };
+        self.tris += mesh.tris.len();
+        let (sin, cos) = (angle as f32).sin_cos();
+        let (pitch_s, pitch_c) = (mat.tilt[0].to_radians() as f32).sin_cos();
+        let (roll_s, roll_c) = (mat.tilt[1].to_radians() as f32).sin_cos();
+        for tri in &mesh.tris {
+            if self.limited {
+                break;
+            }
+            let world = tri.map(|[x, y, z, _, _]| {
+                let (x, y, z) = (x * scale[0], y * scale[1], z * scale[2]);
+                let (y, z) = (pitch_c * y - pitch_s * z, pitch_s * y + pitch_c * z);
+                let (x, y) = (roll_c * x - roll_s * y, roll_s * x + roll_c * y);
+                [
+                    offset[0] + x * cos - z * sin,
+                    offset[1] + y,
+                    offset[2] + z * cos + x * sin,
+                ]
+            });
+            let diff =
+                |i: usize| -> [f32; 3] { std::array::from_fn(|j| world[i][j] - world[0][j]) };
+            let ([a, b, c], [d, e, f]) = (diff(1), diff(2));
+            let [x, y, z] = [b * f - c * e, c * d - a * f, a * e - b * d];
+            let len = (x * x + y * y + z * z).sqrt();
+            if len < 1e-10 {
+                continue;
+            }
+            let dot = (-0.46 * x + 0.82 * y + 0.33 * z) / len;
+            let light = (115. + 135. * dot.abs().min(1.)) as u32;
+            let points: Tri = std::array::from_fn(|i| {
+                cam.vertex(world[i], [tri[i][3] * mat.uv[0], tri[i][4] * mat.uv[1]])
+            });
+            if points.iter().all(|p| p[2] * cam.inv <= 0.92) {
+                self.raster(points.map(|v| cam.screen(v, self.w, self.h)), &mat, light)
+            } else {
+                let mut clipped = [[0.; 5]; 6];
+                let n = cam.clip(&points, &mut clipped);
+                for p in &mut clipped[..n] {
+                    *p = cam.screen(*p, self.w, self.h)
+                }
+                for j in 2..n {
+                    self.raster([clipped[0], clipped[j - 1], clipped[j]], &mat, light)
+                }
+            }
+        }
+    }
+    /// Draw a frame into reusable packed 0xRRGGBB pixels. View is the camera
+    /// target in world units, yaw in radians and scale in pixels per unit.
+    /// Picking uses zero for background and a one-based scene object index.
+    pub fn scene(
+        &mut self,
+        dim: (usize, usize),
+        scene: &Scene,
+        lib: &Library,
+        view: ([f64; 3], f64, f64),
+        sel: Option<usize>,
+        drive: Option<&Drive>,
+    ) {
+        let (w, h) = dim;
+        self.reset(w, h);
+        self.selection = sel.map_or(0, |i| i as u32 + 1);
+        self.bounds = [w, h, 0, 0];
+        let (origin, angle, k) = view;
+        let (s, c) = (angle as f32).sin_cos();
+        let k = k as f32;
+        self.inv = if self.perspective {
+            k / (1.25 * h.max(1) as f32)
+        } else {
+            0.
+        };
+        let cam = Camera {
+            tilt: self.pitch.map_or((0.6, 0.8), |a| (a as f32).sin_cos()),
+            origin,
+            s,
+            c,
+            k,
+            inv: self.inv,
+        };
+        self.floor(&cam, drive.map(|d| d.road_x).or(scene.road.then_some(0.)));
+        for o in &scene.objects {
+            self.contact(
+                &cam,
+                o.position,
+                o.collision_size(),
+                o.rotation.to_radians(),
+            );
+        }
+        if let Some(d) = drive {
+            for tile in &d.tiles {
+                for b in &tile.buildings {
+                    self.contact(&cam, b.position, b.size, 0.)
+                }
+            }
+            let (pos, angle) = self.drive_pose.unwrap_or((d.position, d.yaw));
+            self.contact(&cam, pos, [1.8, 1., 3.8], angle);
+        }
+        for (i, o) in scene.objects.iter().enumerate() {
+            let mesh = match o.asset.as_ref().and_then(|id| lib.get(id)) {
+                Some(Data::Model(m)) => m,
+                _ => &*CUBE,
+            };
+            let texture = match o.texture.as_ref().and_then(|id| lib.get(id)) {
+                Some(Data::Image(t)) => Some(t),
+                _ => mesh.embedded.as_ref(),
+            };
+            let color = if o.asset.is_some() {
+                0xa3cadd
+            } else {
+                [0x97b1cb, 0x7a9cbb, 0xb7c9d6][i % 3]
+            };
+            self.draw(
+                &cam,
+                o.position,
+                o.scale,
+                o.rotation.to_radians(),
+                mesh,
+                Material {
+                    texture,
+                    tilt: o.tilt,
+                    color: o.surface.tint.unwrap_or(color),
+                    uv: o.surface.uv,
+                    tint: o.surface.tint,
+                    id: i as u32 + 1,
+                },
+            );
+        }
+        if let Some(d) = drive {
+            let solid = |color| Material {
+                texture: None,
+                tilt: [0.; 2],
+                uv: [1.; 2],
+                tint: None,
+                color,
+                id: 0,
+            };
+            for t in &d.tiles {
+                for b in &t.buildings {
+                    self.draw(&cam, b.position, b.size, 0., &CUBE, solid(0x7794aa));
+                }
+            }
+            let ([x, y, z], angle) = self.drive_pose.unwrap_or((d.position, d.yaw));
+            for (height, size, color) in [
+                (y, [1.8, 0.75, 3.8], 0xff8a35),
+                (y + 0.56, [1.52, 0.58, 2.1], 0x293d54),
+            ] {
+                self.draw(&cam, [x, height, z], size, angle, &CUBE, solid(color));
+            }
+        } else if let Some(i) = sel {
+            let id = i as u32 + 1;
+            let [x0, y0, x1, y1] = self.bounds;
+            for y in y0.max(1)..y1.min(h.saturating_sub(1)) {
+                for x in x0.max(1)..x1.min(w.saturating_sub(1)) {
+                    let j = y * w + x;
+                    if self.ids[j] == id
+                        && [j - 1, j + 1, j - w, j + w]
+                            .iter()
+                            .any(|&p| self.ids[p] != id)
+                    {
+                        self.rgb[j] = 0xffbf57
+                    }
+                }
+            }
+        }
+    }
+}
+pub const THUMB: usize = 64;
+pub fn preview(data: &Data) -> Vec<u32> {
+    inspect(data, THUMB, 0.64, 1.)
+}
+pub fn inspect(data: &Data, size: usize, angle: f32, zoom: f32) -> Vec<u32> {
+    let size = size.clamp(1, 1024);
+    let zoom = zoom.clamp(0.5, 4.);
+    let mut f = Frame::default();
+    f.reset(size, size);
+    f.rgb.fill(0x22252c);
+    match data {
+        Data::Model(m) => {
+            let (s, c) = angle.sin_cos();
+            f.draw(
+                &Camera {
+                    tilt: (0.6, 0.8),
+                    origin: [0.; 3],
+                    s,
+                    c,
+                    k: size as f32 * 0.125 * zoom,
+                    inv: 0.,
+                },
+                [0.; 3],
+                m.size,
+                0.,
+                m,
+                Material {
+                    color: 0x84b9ee,
+                    texture: m.embedded.as_ref(),
+                    tilt: [0.; 2],
+                    uv: [1.; 2],
+                    tint: None,
+                    id: 1,
+                },
+            );
+        }
+        Data::Image(t) => {
+            let k = size as f32 / t.w.max(t.h) as f32 * zoom;
+            for y in 0..size {
+                for x in 0..size {
+                    let uv = |x: usize, n: usize| {
+                        ((x as f32 + 0.5 - size as f32 * 0.5) / k + n as f32 * 0.5).floor() as isize
+                    };
+                    let (u, v) = (uv(x, t.w), uv(y, t.h));
+                    if u >= 0 && u < t.w as isize && v >= 0 && v < t.h as isize {
+                        let px = t.rgb[v as usize * t.w + u as usize];
+                        f.rgb[y * size + x] = if px >> 24 < 128 {
+                            if (x / 8 + y / 8) % 2 == 0 {
+                                0x334258
+                            } else {
+                                0x253147
+                            }
+                        } else {
+                            px & 0xffffff
+                        }
+                    }
+                }
+            }
+        }
+    }
+    f.rgb
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clip_near_preserves_uv() {
+        let c = Camera {
+            tilt: (0.6, 0.8),
+            inv: 0.1,
+            k: 5.,
+            s: 0.,
+            c: 1.,
+            origin: [0.; 3],
+        };
+        let mut out = [[0.; 5]; 6];
+        let input = [
+            [0., 0., 0., 0., 0.],
+            [8., 0., 0., 1., 0.],
+            [0., 4., 18.4, 0., 1.],
+        ];
+        let n = c.clip(&input, &mut out);
+        assert_eq!(n, 4);
+        assert!(out[..n].iter().all(|v| v[2] <= 9.2001));
+        assert!((out[0][4] - 0.5).abs() < 0.0001);
+        assert!(
+            out[..n]
+                .iter()
+                .flat_map(|&v| c.screen(v, 640, 480))
+                .all(f32::is_finite)
+        );
+    }
+    #[test]
+    fn viewport_and_selection_survive_zoom() {
+        let mut f = Frame::editor();
+        let s = Scene::default();
+        for zoom in [2., 13., 50., 100.] {
+            f.scene(
+                (300, 184),
+                &s,
+                &Library::default(),
+                (s.objects[0].position, 0.8, zoom),
+                Some(0),
+                None,
+            );
+            assert_eq!(f.ids[92 * 300 + 150], 1);
+        }
+    }
+}

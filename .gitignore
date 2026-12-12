@@ -1,0 +1,12 @@
+/target/
+/project-data/
+/Builds/
+/dist/
+/backups/
+/Ridgeline-Engine/
+*.exe
+*.bundle
+.env
+.env.*
+*.pem
+*.key

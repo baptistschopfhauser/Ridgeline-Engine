@@ -1,0 +1,226 @@
+use super::*;
+const LEVELS: &str = "project-data/levels";
+const RECOVERY: &str = "project-data/autosave";
+#[derive(Default)]
+pub struct Levels {
+    pub show: bool,
+    pub paths: Vec<std::path::PathBuf>,
+    pub page: usize,
+    pub last: Option<Instant>,
+    pub pending: bool,
+}
+impl Levels {
+    pub fn refresh(&mut self) {
+        self.paths.clear();
+        for dir in [RECOVERY, LEVELS] {
+            let Ok(files) = fs::read_dir(dir) else {
+                continue;
+            };
+            for file in files.flatten() {
+                if file.file_type().is_ok_and(|t| t.is_file())
+                    && assets::ext(&file.path()) == "json"
+                {
+                    self.paths.push(file.path())
+                }
+            }
+        }
+        self.paths.sort_by_cached_key(|p| {
+            std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok())
+        });
+        self.page = 0;
+    }
+    pub fn snapshot(&mut self, s: &Scene, label: &str) -> io::Result<()> {
+        if label.is_empty()
+            || label.len() > 48
+            || !label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' '))
+        {
+            return Err(io::Error::other("Use 1-48 letters, digits, spaces, - or _"));
+        }
+        let name = format!("{LEVELS}/level_{}.json", label.replace(' ', "_"));
+        s.validate()?;
+        fs::create_dir_all(LEVELS)?;
+        use std::io::Write;
+        let mut file = fs::File::create_new(name)?;
+        file.write_all(&serde_json::to_vec_pretty(s)?)?;
+        file.sync_all()?;
+        self.refresh();
+        Ok(())
+    }
+    pub fn autosave(&mut self, s: &Scene) -> io::Result<()> {
+        let slot = (0..3)
+            .map(|i| format!("{RECOVERY}/Auto_{}.json", i + 1))
+            .min_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+            .unwrap();
+        save(s, &slot)?;
+        self.pending = false;
+        if self.show {
+            self.refresh()
+        }
+        Ok(())
+    }
+}
+impl Studio {
+    pub fn replace_scene(&mut self, s: Scene, label: String) {
+        if self.history.len() == 64 {
+            self.history.remove(0);
+        }
+        self.history.push(std::mem::replace(&mut self.scene, s));
+        self.redo.clear();
+        self.sel = 0;
+        self.scroll = 0;
+        self.repaint = true;
+        self.dirty = true;
+        self.levels.pending = true;
+        self.status = label;
+        self.levels.show = false;
+        self.center = [0., 4., -16.];
+        self.zoom = 13.;
+        self.angle = 0.55;
+        self.fly.pitch = 0.6_f64.asin();
+    }
+    pub fn load_level(&mut self, i: usize) {
+        let Some(p) = self.levels.paths.get(i) else {
+            return;
+        };
+        match load(p.to_str().unwrap_or_default()) {
+            Ok(s) => self.replace_scene(
+                s,
+                format!(
+                    "Loaded {}  /  Undo to return",
+                    p.file_stem().unwrap_or_default().to_string_lossy()
+                ),
+            ),
+            Err(e) => self.status = format!("Cannot open level: {e}"),
+        }
+    }
+}
+pub fn demo(lib: &Library) -> Scene {
+    let id = |name: &str| {
+        lib.items
+            .iter()
+            .find(|it| {
+                it.path.file_name().is_some_and(|s| s == name)
+                    && it.path.parent().is_some_and(|p| p.ends_with("Starter"))
+            })
+            .map(|it| it.id.clone())
+    };
+    let mut objects = vec![];
+    let mut place =
+        |name: &str, x: f64, z: f64, scale: [f64; 3], yaw: f64, mesh: &str, texture: &str| {
+            objects.push(Object {
+                id: objects.len() as u32 + 1,
+                name: name.into(),
+                position: [x, scale[1] / 2., z],
+                rotation: yaw,
+                tilt: [0.; 2],
+                scale,
+                asset: id(mesh),
+                texture: id(texture),
+                behavior: Default::default(),
+                rate: 90.,
+                surface: openworld_engine::Surface {
+                    tint: if name == "Pine" {
+                        Some([0x4ab18d, 0x68bb94, 0x318e78][(x.abs() as usize) % 3])
+                    } else {
+                        None
+                    },
+                    ..Default::default()
+                },
+            });
+        };
+    place(
+        "Service garage",
+        -10.,
+        -13.,
+        [7., 5.2, 6.],
+        15.,
+        "Cabin.obj",
+        "Brick.png",
+    );
+    place(
+        "Control tower",
+        11.,
+        -22.,
+        [6., 11., 6.],
+        0.,
+        "",
+        "Facade.png",
+    );
+    place("Grandstand", 11., -10., [7., 4., 11.], 0., "", "Facade.png");
+    place(
+        "Workshop",
+        -12.,
+        -27.,
+        [9., 6.5, 8.],
+        -10.,
+        "Cabin.obj",
+        "Checker.png",
+    );
+    for side in [-1., 1.] {
+        for j in 0..4 {
+            place(
+                "Safety rail",
+                side * 5.6,
+                -7. - j as f64 * 6.,
+                [0.35, 0.85, 4.8],
+                0.,
+                "",
+                "Stripes.png",
+            );
+        }
+        for (j, (x, z)) in [(8., -2.), (13., -2.), (9., -34.), (14., -36.), (17., -17.)]
+            .into_iter()
+            .enumerate()
+        {
+            place(
+                "Pine",
+                side * x,
+                z,
+                [3., 5. + (j % 3) as f64, 3.],
+                j as f64 * 14.,
+                "Pine.obj",
+                "",
+            );
+        }
+    }
+    for z in [-6., -15., -24., -33.] {
+        place("Pickup", 0., z, [0.95, 0.95, 0.95], 45., "", "");
+    }
+    for o in &mut objects {
+        if o.name == "Pickup" {
+            o.position[1] = 1.;
+            o.behavior = Behavior::Pickup;
+            o.surface.tint = Some(0xffcd39);
+            o.rate = 120.;
+        }
+    }
+    Scene {
+        version: 1,
+        game: Default::default(),
+        road: true,
+        objects,
+    }
+}
+
+pub fn district(lib: &Library) -> Scene {
+    let mut scene = demo(lib);
+    let block = scene.objects.clone();
+    for i in 1..10 {
+        for src in &block {
+            let mut o = src.clone();
+            o.id = scene.objects.len() as u32 + 1;
+            o.position[2] -= 40. * i as f64;
+            if o.behavior == Behavior::Pickup {
+                o.position[0] = 2.2 * (o.position[2] * 0.07).sin();
+            } else if o.name == "Control tower" || o.name == "Grandstand" {
+                o.scale[1] += ((i * 7 + o.id as usize) % 13) as f64;
+                o.position[1] = o.scale[1] * 0.5;
+                o.surface.tint = Some([0xa3dafa, 0xffcb98, 0xb7ffe1][i % 3]);
+            }
+            scene.objects.push(o);
+        }
+    }
+    scene
+}

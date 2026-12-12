@@ -1,0 +1,1058 @@
+use super::*;
+use Action::*;
+const BASE: u32 = 0x0c0d10;
+const PANEL: u32 = 0x1b1d22;
+const TILE: u32 = 0x2a2d34;
+const TEXT: u32 = 0xf2f2f4;
+const DIM: u32 = 0xabb0bd;
+const ACCENT: u32 = 0xffbf57;
+fn short(t: &str, n: usize) -> String {
+    if t.chars().count() > n {
+        format!(
+            "{}..",
+            t.chars().take(n.saturating_sub(2)).collect::<String>()
+        )
+    } else {
+        t.into()
+    }
+}
+impl Canvas {
+    fn text(&self, x: i32, y: i32, color: u32, t: &str) {
+        self.ink(color);
+        self.label(x, y, t)
+    }
+    fn block(&self, x: i32, y: i32, w: i32, h: i32, c: u32) {
+        if w > 0 && h > 0 {
+            self.fill(rect(x, y, w, h), c)
+        }
+    }
+}
+impl Studio {
+    pub fn draw(&mut self, g: Canvas, w: i32, h: i32) {
+        self.poll();
+        self.buttons.clear();
+        self.count += 1;
+        let dt = self.since.elapsed().as_secs_f32();
+        if dt >= 0.5 {
+            self.fps = self.count as f32 / dt;
+            self.since = Instant::now();
+            self.count = 0
+        }
+        if self.runtime.is_none() {
+            g.block(0, 0, w, h, BASE);
+        }
+        if w < 32 || h < 32 {
+            return;
+        }
+        let play = self.runtime.is_some();
+        if !play && (w < 920 || h < 580) {
+            g.text(20, 25, TEXT, "Enlarge the window to at least 920 x 580");
+            return;
+        }
+        let left = if play { 0 } else { 188 };
+        let r = if play { w } else { w - 238 };
+        let bottom = if play {
+            h
+        } else if self.browser {
+            h - 193
+        } else {
+            h - 30
+        };
+        let top = if self.standalone {
+            0
+        } else if play {
+            52
+        } else {
+            94
+        };
+        self.left = left;
+        self.top = top;
+        let dim = (
+            (r - left).clamp(1, 7680) as usize,
+            (bottom - top).clamp(1, 4320) as usize,
+        );
+        if !play {
+            self.keep_above_ground(dim.1);
+        }
+        let render_size = self.perf.size(dim);
+        if self.stats
+            || self.runtime.as_ref().is_some_and(|rt| !rt.paused)
+            || self.repaint
+            || dim != self.perf.output
+            || render_size != (self.frame.w, self.frame.h)
+        {
+            let start = Instant::now();
+            self.frame.drive_pose = None;
+            let mut view = if let Some(rt) = &self.runtime {
+                let (pos, angle) = rt.display_pose(self.acc / openworld_engine::STEP);
+                let zoom = if rt.car.is_some() {
+                    self.frame.drive_pose = Some((pos, angle));
+                    self.play_zoom.clamp(17., 48.)
+                } else {
+                    self.play_zoom
+                };
+                (pos, angle, zoom)
+            } else {
+                (self.center, self.angle, self.zoom)
+            };
+            view.2 *= render_size.1 as f64 / dim.1 as f64;
+            self.frame.pitch = (!play).then_some(self.fly.pitch);
+            self.frame.scene(
+                render_size,
+                self.runtime.as_ref().map_or(&self.scene, |rt| rt.scene()),
+                &self.lib,
+                view,
+                (!play).then_some(self.sel),
+                self.runtime.as_ref().and_then(|rt| rt.car.as_ref()),
+            );
+            self.perf.update(&self.frame, dim);
+            self.ms = start.elapsed().as_secs_f32() * 1000.;
+            self.perf.record(self.ms);
+            self.repaint = false;
+        }
+        g.image(
+            left,
+            top,
+            dim.0,
+            dim.1,
+            if render_size == dim {
+                &self.frame.rgb
+            } else {
+                &self.perf.pixels
+            },
+        );
+        self.widget_image(&g);
+        if self.standalone {
+            let rt = self.runtime.as_ref().unwrap();
+            g.block(20, 20, 410, 58, BASE);
+            g.text(32, 27, ACCENT, &rt.hud());
+            g.text(
+                32,
+                50,
+                TEXT,
+                "WASD   Move     Space   Pause     R   Restart     Esc   Exit",
+            );
+            return;
+        }
+        let mut button = |x: i32, y: i32, width: i32, t: &str, a: Action, active: bool| {
+            let b = rect(x, y, width, 27);
+            let hover =
+                (x..x + width).contains(&self.pointer.0) && (y..y + 27).contains(&self.pointer.1);
+            let row = matches!(a, Select(_));
+            let tab = matches!(
+                a,
+                MaterialTab(_) | GameTab | Filter(_) | ToggleBrowser | Levels
+            );
+            let field = matches!(a, Field(_));
+            let bg = if matches!(a, Play) {
+                if play { 0xff8a82 } else { 0x75dfaa }
+            } else if hover {
+                0x404550
+            } else if active {
+                0x443626
+            } else if field {
+                0x111318
+            } else if row || tab || matches!(a, Undo | Redo | Stats | ResetTool) {
+                PANEL
+            } else {
+                TILE
+            };
+            let ink = if matches!(a, Play) {
+                BASE
+            } else if active {
+                ACCENT
+            } else if matches!(a, Delete) {
+                0xff9892
+            } else if tab && !hover {
+                DIM
+            } else {
+                TEXT
+            };
+            g.soft(x, y, width, 27, bg);
+            if active && tab {
+                g.block(x + 5, y + 25, width - 10, 2, ACCENT)
+            }
+            if active && row {
+                g.block(x, y + 5, 3, 17, ACCENT)
+            }
+            if let Choose(tool) = a {
+                let key = match tool {
+                    Tool::Move => "Q",
+                    Tool::Scale => "W",
+                    Tool::Rotate => "E",
+                };
+                g.soft(x + 5, y + 4, 20, 19, if active { ACCENT } else { 0x393d46 });
+                g.text(x + 10, y + 5, if active { BASE } else { TEXT }, key);
+                g.text(x + 32, y + 5, ink, &t[4..]);
+            } else if row {
+                let hue = match t.as_bytes().first() {
+                    Some(b'M') => 0x85baff,
+                    Some(b'+') => ACCENT,
+                    _ => 0xa2aabc,
+                };
+                g.cube(x + 10, y + 7, hue);
+                g.text(x + 32, y + 5, ink, &t[5..]);
+            } else {
+                let pad = if field {
+                    9
+                } else {
+                    ((width - t.chars().count() as i32 * 7) / 2).max(5)
+                };
+                g.text(x + pad, y + 5, ink, t);
+            }
+            self.buttons.push((b, a))
+        };
+        g.block(0, 0, w, 51, PANEL);
+        g.cube(16, 18, ACCENT);
+        g.text(41, 17, TEXT, "OPENWORLD");
+        g.text(135, 17, DIM, "0.8");
+        g.block(176, 12, 1, 27, 0x353942);
+        g.block(0, 49, w, 2, BASE);
+        if w > 1100 {
+            g.text(
+                w - 248,
+                17,
+                DIM,
+                if play {
+                    "SIMULATION"
+                } else {
+                    "SCENE   /   Studio"
+                },
+            );
+        }
+        button(
+            188,
+            12,
+            76,
+            if play { "Stop  F5" } else { "Play  F5" },
+            Play,
+            true,
+        );
+        if let Some(rt) = &self.runtime {
+            button(
+                272,
+                12,
+                78,
+                if rt.paused { "Resume" } else { "Pause" },
+                Pause,
+                rt.paused,
+            );
+            button(357, 12, 77, "Restart", Restart, false);
+            if rt.paused {
+                button(441, 12, 63, "Step", Advance, false)
+            }
+            g.text(516, 17, TEXT, &rt.hud());
+        } else {
+            button(272, 12, 78, "+ Cube", Add, false);
+            button(358, 12, 64, "Undo", Undo, false);
+            button(428, 12, 64, "Redo", Redo, false);
+            button(
+                503,
+                12,
+                72,
+                if self.dirty { "Save *" } else { "Save" },
+                Save,
+                false,
+            );
+            button(584, 12, 74, "Build", Build, false);
+            button(
+                667,
+                12,
+                78,
+                "Content",
+                ToggleBrowser,
+                self.browser && !self.levels.show,
+            );
+            button(
+                751,
+                12,
+                72,
+                "Levels",
+                Levels,
+                self.levels.show && self.browser,
+            );
+        }
+        button(w - 89, 12, 74, "Stats", Stats, self.stats);
+        if !play {
+            let flying = self.fly.anchor.is_some();
+            let x = left + 130;
+            let msg = if flying {
+                format!(
+                    "FLY   {:.1} m/s   |   WASD   Q/E   Shift   Scroll",
+                    self.fly.speed
+                )
+            } else if r - left > 650 {
+                "RMB   Fly     F   Focus     Ctrl + 1-3   Save view     1-3   Recall".into()
+            } else {
+                "RMB   Fly     F   Focus".into()
+            };
+            g.block(
+                x,
+                bottom - 39,
+                (msg.len() as i32 * 8 + 14).min(r - x - 4),
+                27,
+                BASE,
+            );
+            g.text(x + 7, bottom - 34, if flying { ACCENT } else { DIM }, &msg);
+        }
+        if !play {
+            button(
+                left + 12,
+                bottom - 39,
+                108,
+                if self.frame.perspective {
+                    "Perspective"
+                } else {
+                    "Orthographic"
+                },
+                Perspective,
+                self.frame.perspective,
+            );
+        }
+        if !play {
+            g.block(left, 52, r - left, 41, PANEL);
+            g.block(left, 92, r - left, 2, BASE);
+            for (i, (tool, label)) in [
+                (Tool::Move, "Q   Move"),
+                (Tool::Scale, "W   Scale"),
+                (Tool::Rotate, "E   Rotate"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                button(
+                    left + 9 + i as i32 * 97,
+                    59,
+                    93,
+                    label,
+                    Choose(tool),
+                    self.tool == tool,
+                )
+            }
+            button(left + 307, 59, 85, "R   Reset", ResetTool, false);
+            button(r - 99, 59, 93, "Play Here", PlayHere, false);
+            if r - left > 835 {
+                g.text(
+                    left + 414,
+                    64,
+                    DIM,
+                    match self.tool {
+                        Tool::Move => "Drag axis   /   Shift for height",
+                        Tool::Scale => "Drag center for uniform scale",
+                        Tool::Rotate => "Drag ring   /   Shift snaps 15 degrees",
+                    },
+                );
+            }
+        }
+        if self.stats {
+            let left = r - 362;
+            let fps = if self.fps == 0. {
+                "--".into()
+            } else {
+                format!("{:.0}", self.fps)
+            };
+            g.block(left + 12, top + 12, 337, 48, BASE);
+            g.text(
+                left + 22,
+                top + 17,
+                ACCENT,
+                &format!(
+                    "{} FPS    CPU {:.2} ms   {} tris",
+                    fps, self.ms, self.frame.tris
+                ),
+            );
+            g.text(
+                left + 22,
+                top + 37,
+                DIM,
+                &format!(
+                    "{} visible     {} culled     {} proxies",
+                    self.frame.visible, self.frame.culled, self.frame.proxies
+                ),
+            );
+            button(left + 12, top + 63, 103, &self.perf.label(), Scale, false);
+            button(
+                left + 119,
+                top + 63,
+                81,
+                "Profiler",
+                Expand,
+                self.perf.expanded,
+            );
+            let cap = if self.limit == 0 {
+                "Uncapped".into()
+            } else {
+                format!("Limit  {} FPS", self.limit)
+            };
+            button(left + 204, top + 63, 145, &cap, FrameLimit, self.limit != 0);
+            if self.perf.expanded {
+                g.block(left + 12, top + 94, 337, 111, BASE);
+                let mb = self.lib.bytes as f32 / 1048576.;
+                g.text(
+                    left + 22,
+                    top + 101,
+                    TEXT,
+                    &format!(
+                        "{} x {}    P95  {:.2} ms   {:.1} MiB assets",
+                        self.frame.w,
+                        self.frame.h,
+                        self.perf.percentile(),
+                        mb
+                    ),
+                );
+                for (j, &ms) in self.perf.samples.iter().enumerate() {
+                    let bar = (ms * 1.7).round().clamp(1., 46.) as i32;
+                    g.block(
+                        left + 22 + j as i32 * 3,
+                        top + 172 - bar,
+                        2,
+                        bar,
+                        if ms > 16.67 { 0xe59972 } else { ACCENT },
+                    );
+                }
+                g.text(
+                    left + 22,
+                    top + 179,
+                    DIM,
+                    "Last 90 renders    /    orange above 16.7 ms",
+                );
+            }
+        }
+        if self.frame.limited {
+            g.text(
+                left + 12,
+                bottom - 67,
+                0xffbc69,
+                "Raster budget reached. Zoom out.",
+            )
+        }
+        if play {
+            g.block(
+                0,
+                49,
+                w,
+                3,
+                if self.runtime.as_ref().unwrap().paused {
+                    ACCENT
+                } else {
+                    0x75dfaa
+                },
+            );
+            g.block(14, h - 43, 482, 29, BASE);
+            g.text(
+                24,
+                h - 37,
+                TEXT,
+                "WASD   Move      Space   Pause      R   Restart      Esc   Stop",
+            );
+            return;
+        }
+        g.block(0, 52, left - 1, bottom - 52, PANEL);
+        g.text(
+            14,
+            67,
+            DIM,
+            &format!("OUTLINER    /    {}", self.scene.objects.len()),
+        );
+        let rows = ((bottom - 140) / 31).max(1) as usize;
+        self.scroll = self
+            .scroll
+            .min(self.scene.objects.len().saturating_sub(rows));
+        for (i, o) in self
+            .scene
+            .objects
+            .iter()
+            .enumerate()
+            .skip(self.scroll)
+            .take(rows)
+        {
+            let icon = match o.behavior {
+                Behavior::Pickup => "+",
+                Behavior::Hover => "~",
+                Behavior::Spin => "@",
+                _ if o.asset.is_some() => "M",
+                _ => "#",
+            };
+            button(
+                9,
+                99 + 31 * (i - self.scroll) as i32,
+                168,
+                &format!("{icon}    {}", short(&o.name, 15)),
+                Select(i),
+                i == self.sel,
+            )
+        }
+        button(9, bottom - 40, 83, "Reset view", Home, false);
+        button(98, bottom - 40, 80, "Road", Road, self.scene.road);
+        g.block(r + 1, 52, 237, h - 82, PANEL);
+        button(
+            r + 8,
+            58,
+            86,
+            "Transform",
+            MaterialTab(false),
+            !self.game_tab && !self.material,
+        );
+        button(
+            r + 98,
+            58,
+            73,
+            "Material",
+            MaterialTab(true),
+            !self.game_tab && self.material,
+        );
+        button(r + 175, 58, 57, "Game", GameTab, self.game_tab);
+        if self.game_tab {
+            g.text(r + 15, 105, DIM, "PLAY MODE");
+            button(
+                r + 14,
+                129,
+                208,
+                if self.scene.game.free_camera {
+                    "Free camera   /   WASD + QE"
+                } else {
+                    "Driving   /   WASD"
+                },
+                FreeCamera,
+                true,
+            );
+            let [x, z, yaw] = self.scene.game.spawn;
+            g.text(
+                r + 15,
+                170,
+                DIM,
+                &format!("Spawn  {:.1}   {:.1}   {:.0} deg", x, z, yaw),
+            );
+            button(r + 14, 199, 139, "Set from camera", SetSpawn, false);
+            button(r + 158, 199, 64, "Reset", ResetSpawn, false);
+            if let Some(o) = self.scene.objects.get(self.sel) {
+                g.text(r + 15, 250, DIM, "OBJECT BEHAVIOR");
+                g.text(r + 15, 276, TEXT, &short(&o.name, 24));
+                for (j, (t, kind)) in [
+                    ("Static", Behavior::Static),
+                    ("Spin", Behavior::Spin),
+                    ("Hover", Behavior::Hover),
+                    ("Pickup", Behavior::Pickup),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    button(
+                        r + 14 + (j as i32 % 2) * 107,
+                        306 + (j as i32 / 2) * 34,
+                        101,
+                        t,
+                        SetBehavior(kind),
+                        o.behavior == kind,
+                    );
+                }
+                g.text(r + 15, 390, DIM, "Degrees / sec");
+                let f = input::Field::Number(9);
+                button(
+                    r + 125,
+                    384,
+                    97,
+                    &Self::display(self.field, &self.text, f, &format!("{:.1}", o.rate)),
+                    Field(f),
+                    self.field == Some(f),
+                );
+                g.text(r + 15, 447, DIM, "Play uses a scene copy.");
+                g.text(r + 15, 472, DIM, "Pickups count on contact.");
+                g.text(r + 15, 497, DIM, "R restarts the simulation.");
+            }
+        } else if let Some(o) = self.scene.objects.get(self.sel) {
+            let name = input::Field::Name;
+            button(
+                r + 14,
+                90,
+                208,
+                &Self::display(self.field, &self.text, name, &short(&o.name, 22)),
+                Field(name),
+                self.field == Some(name),
+            );
+            g.block(r + 14, 122, 208, 1, TILE);
+            if self.material {
+                let tex = o
+                    .texture
+                    .as_ref()
+                    .and_then(|id| self.lib.ids.get(id))
+                    .map(|&i| &self.lib.items[i]);
+                g.text(r + 15, 138, DIM, "BASE COLOR");
+                if let Some(it) = tex {
+                    g.image(r + 14, 165, 64, 64, &it.preview);
+                    g.text(r + 85, 165, TEXT, &short(&it.name, 16));
+                    if let Data::Image(t) = &it.data {
+                        g.text(r + 85, 189, DIM, &format!("{} x {}", t.w, t.h))
+                    }
+                } else {
+                    g.text(r + 15, 176, TEXT, "Click a texture in Content.")
+                }
+                button(r + 14, 244, 208, "Clear texture", ClearTexture, false);
+                let f = input::Field::Tint;
+                g.text(r + 15, 287, DIM, "Tint RGB");
+                g.block(r + 82, 282, 27, 27, o.surface.tint.unwrap_or(0xffffff));
+                let hex = o
+                    .surface
+                    .tint
+                    .map(|c| format!("#{c:06X}"))
+                    .unwrap_or("Default".into());
+                button(
+                    r + 116,
+                    282,
+                    106,
+                    &Self::display(self.field, &self.text, f, &hex),
+                    Field(f),
+                    self.field == Some(f),
+                );
+                for j in 0..2 {
+                    let f = input::Field::Number(7 + j);
+                    let y = 318 + 36 * j as i32;
+                    g.text(r + 15, y + 4, DIM, ["U repeat", "V repeat"][j]);
+                    button(
+                        r + 116,
+                        y,
+                        106,
+                        &Self::display(
+                            self.field,
+                            &self.text,
+                            f,
+                            &format!("{:.2}", o.surface.uv[j]),
+                        ),
+                        Field(f),
+                        self.field == Some(f),
+                    )
+                }
+                button(r + 14, 400, 208, "Reset material", ResetMaterial, false);
+                g.text(r + 15, 451, DIM, "PHYSICS");
+                button(
+                    r + 14,
+                    481,
+                    208,
+                    if o.surface.collision {
+                        "Box collision    ON"
+                    } else {
+                        "Box collision    OFF"
+                    },
+                    ToggleCollision,
+                    o.surface.collision,
+                );
+            } else {
+                g.text(r + 15, 135, DIM, "TRANSFORM");
+                button(
+                    r + 129,
+                    130,
+                    94,
+                    &format!("Step  {:.1}", self.step),
+                    Step,
+                    false,
+                );
+                for (i, val) in o
+                    .position
+                    .into_iter()
+                    .chain(o.scale)
+                    .chain([o.rotation, o.tilt[0], o.tilt[1]])
+                    .enumerate()
+                {
+                    let y = 161 + i as i32 * 28 + (i / 3) as i32 * 5;
+                    if i % 3 == 0 {
+                        let selected = matches!(
+                            (i, self.tool),
+                            (0, Tool::Move) | (3, Tool::Scale) | (6, Tool::Rotate)
+                        );
+                        if selected {
+                            g.block(r + 6, y, 3, 82, ACCENT)
+                        }
+                    }
+
+                    g.text(
+                        r + 15,
+                        y + 4,
+                        [0xff9d95, 0x93d8a4, 0x8dbdff][i % 3],
+                        [
+                            "X", "Y", "Z", "Size X", "Size Y", "Size Z", "Yaw", "Pitch", "Roll",
+                        ][i],
+                    );
+                    let field = input::Field::Number(if i > 6 { i + 3 } else { i });
+                    button(
+                        r + 65,
+                        y,
+                        85,
+                        &Self::display(
+                            self.field,
+                            &self.text,
+                            field,
+                            &short(&format!("{val:.2}"), 9),
+                        ),
+                        Field(field),
+                        self.field == Some(field),
+                    );
+                    button(r + 155, y, 30, "-", Edit(i, -1.), false);
+                    button(r + 191, y, 30, "+", Edit(i, 1.), false);
+                }
+                button(r + 14, 426, 66, "Focus", Focus, false);
+                button(r + 85, 426, 66, "Copy", Duplicate, false);
+                button(r + 156, 426, 66, "Delete", Delete, false);
+                g.text(r + 15, 460, DIM, "BASE COLOR");
+                let tex = o
+                    .texture
+                    .as_ref()
+                    .map(|id| {
+                        self.lib
+                            .ids
+                            .get(id)
+                            .map(|&i| self.lib.items[i].name.as_str())
+                            .unwrap_or("Missing texture")
+                    })
+                    .unwrap_or("Default");
+                g.text(r + 15, 480, TEXT, &short(tex, 23));
+                button(r + 14, 506, 208, "Clear texture", ClearTexture, false);
+            }
+            if h > 640 {
+                g.text(r + 15, 550, DIM, "GEOMETRY");
+                let info = match &o.asset {
+                    None => "Cube  /  12 tris".into(),
+                    Some(id) => match self.lib.get(id) {
+                        Some(Data::Model(m)) => format!("Mesh  /  {} tris", m.tris.len()),
+                        _ => "Missing mesh".into(),
+                    },
+                };
+                g.text(r + 15, 575, TEXT, &info);
+            }
+        }
+        if self.browser && self.levels.show {
+            let y = bottom + 1;
+            g.block(0, y, r, 162, PANEL);
+            g.text(14, y + 13, ACCENT, "LEVELS");
+            button(98, y + 8, 80, "Blank", Blank, false);
+            button(186, y + 8, 104, "Demo track", Demo, false);
+            let f = input::Field::Snapshot;
+            button(
+                300,
+                y + 8,
+                190,
+                &Self::display(self.field, &self.text, f, "Save copy as..."),
+                Field(f),
+                self.field == Some(f),
+            );
+            button(498, y + 8, 85, "City Run", District, false);
+            let slots = (((r - 20) / 210).max(1) * 3) as usize;
+            let pages = self.levels.paths.len().div_ceil(slots).max(1);
+            self.levels.page = self.levels.page.min(pages - 1);
+            if pages > 1 {
+                button(r - 94, y + 8, 31, "<", NextLevel(-1), false);
+                button(r - 51, y + 8, 31, ">", NextLevel(1), false);
+            }
+            if self.levels.paths.is_empty() {
+                g.text(
+                    14,
+                    y + 63,
+                    TEXT,
+                    "Click Save copy as..., enter a name and press Enter.",
+                );
+                g.text(
+                    14,
+                    y + 91,
+                    DIM,
+                    "Unsaved changes are backed up once a minute. Opening a level can be undone.",
+                );
+            }
+            for (j, (i, path)) in self
+                .levels
+                .paths
+                .iter()
+                .enumerate()
+                .skip(self.levels.page * slots)
+                .take(slots)
+                .enumerate()
+            {
+                button(
+                    12 + 210 * (j / 3) as i32,
+                    y + 48 + 34 * (j % 3) as i32,
+                    200,
+                    &short(&path.file_stem().unwrap_or_default().to_string_lossy(), 23),
+                    Load(i),
+                    false,
+                )
+            }
+        } else if self.browser {
+            let y = bottom + 1;
+            g.block(0, y, r, 162, PANEL);
+            if r > 888 {
+                g.text(
+                    666,
+                    y + 13,
+                    DIM,
+                    if r > 1040 {
+                        "CONTENT BROWSER    /    Right click to inspect"
+                    } else {
+                        "CONTENT BROWSER"
+                    },
+                );
+            }
+            for (i, t) in ["All", "Meshes", "Textures"].into_iter().enumerate() {
+                button(
+                    168 + i as i32 * 80,
+                    y + 8,
+                    75,
+                    t,
+                    Filter(i as u8),
+                    self.filter == i as u8,
+                )
+            }
+            #[cfg(windows)]
+            button(418, y + 8, 78, "Import", Import, true);
+            #[cfg(not(windows))]
+            button(418, y + 8, 78, "Folder", Folder, false);
+            #[cfg(windows)]
+            if r > 760 {
+                button(583, y + 8, 70, "Folder", Folder, false);
+            }
+            let find = input::Field::Find;
+            let q = if self.query.is_empty() {
+                "Search"
+            } else {
+                &self.query
+            };
+            let search = if self.field == Some(find) {
+                format!("{}|", self.query)
+            } else {
+                q.into()
+            };
+            button(
+                10,
+                y + 8,
+                146,
+                &short(&search, 16),
+                Field(find),
+                self.field == Some(find),
+            );
+            button(504, y + 8, 76, "Refresh", Refresh, false);
+            let list: Vec<_> = self
+                .lib
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| {
+                    self.query.is_empty()
+                        || i.name.to_lowercase().contains(&self.query.to_lowercase())
+                })
+                .filter(|(_, i)| {
+                    self.filter == 0
+                        || self.filter
+                            == if matches!(i.data, Data::Model(_)) {
+                                1
+                            } else {
+                                2
+                            }
+                })
+                .collect();
+            let slots = ((r - 20) / 124).max(1) as usize;
+            let pages = list.len().div_ceil(slots).max(1);
+            self.page = self.page.min(pages - 1);
+            if pages > 1 {
+                button(r - 94, y + 8, 31, "<", Page(-1), false);
+                button(r - 51, y + 8, 31, ">", Page(1), false);
+            }
+            if list.is_empty() {
+                g.text(
+                    18,
+                    y + 66,
+                    ACCENT,
+                    "No results. Open Folder, copy OBJ / GLB / FBX / STL or PNG / JPG / BMP / TGA, then Refresh.",
+                );
+                g.text(
+                    18,
+                    y + 94,
+                    DIM,
+                    if cfg!(windows) {
+                        "Or drop files from Explorer onto this window."
+                    } else {
+                        "Click a mesh to place it or a texture to apply it."
+                    },
+                );
+            }
+            for (j, (i, item)) in list
+                .into_iter()
+                .skip(self.page * slots)
+                .take(slots)
+                .enumerate()
+            {
+                let x = 12 + j as i32 * 124;
+                let b = rect(x, y + 43, 117, 112);
+                let hover = (x..x + 117).contains(&self.pointer.0)
+                    && (y + 43..y + 155).contains(&self.pointer.1);
+                g.soft(x, y + 43, 117, 112, if hover { 0x404550 } else { TILE });
+                g.block(x + 2, y + 45, 113, 65, 0x22252c);
+                g.block(
+                    x,
+                    y + 109,
+                    117,
+                    2,
+                    if matches!(item.data, Data::Model(_)) {
+                        ACCENT
+                    } else {
+                        0xeab780
+                    },
+                );
+                g.image(x + 26, y + 46, 64, 64, &item.preview);
+                let (tag, color) = match &item.data {
+                    Data::Model(m) => (format!("+  {} tris", m.tris.len()), ACCENT),
+                    Data::Image(t) => (format!("{} x {}", t.w, t.h), 0xeab780),
+                };
+                g.text(
+                    x + 7,
+                    y + 111,
+                    TEXT,
+                    &short(
+                        &item.path.file_name().unwrap_or_default().to_string_lossy(),
+                        13,
+                    ),
+                );
+                g.text(x + 8, y + 132, DIM, &tag);
+                g.block(x + 101, y + 137, 6, 6, color);
+                self.buttons.push((b, Use(i)));
+            }
+        }
+
+        if let Some(preview) = &self.inspect {
+            let i = preview.index;
+            let it = &self.lib.items[i];
+            let x = w / 2 - 331;
+            let y = h / 2 - 193;
+            g.block(x - 4, y - 4, 670, 394, BASE);
+            g.block(x, y, 662, 386, PANEL);
+            g.block(x, y, 662, 2, ACCENT);
+            g.text(x + 18, y + 14, TEXT, &short(&it.name, 65));
+            g.image(
+                x + 18,
+                y + 47,
+                inspect::SIZE,
+                inspect::SIZE,
+                &preview.pixels,
+            );
+            g.text(x + 20, y + 357, DIM, "Mouse wheel   Zoom      Esc   Close");
+            let (tag, details, verb) = match &it.data {
+                Data::Model(m) => (
+                    "STATIC MESH",
+                    format!(
+                        "{} triangles   /   {}",
+                        m.tris.len(),
+                        if m.embedded.is_some() {
+                            "Embedded texture"
+                        } else {
+                            "No embedded texture"
+                        }
+                    ),
+                    "Place in scene",
+                ),
+                Data::Image(t) => (
+                    "TEXTURE",
+                    format!(
+                        "{} x {}    /    {:.2} MiB",
+                        t.w,
+                        t.h,
+                        t.rgb.len() as f32 / 1048576.
+                    ),
+                    "Apply to selection",
+                ),
+            };
+            g.text(x + 342, y + 57, ACCENT, tag);
+            g.text(x + 342, y + 84, TEXT, &details);
+            let count = self
+                .scene
+                .objects
+                .iter()
+                .filter(|o| o.asset.as_ref() == Some(&it.id) || o.texture.as_ref() == Some(&it.id))
+                .count();
+            g.text(x + 342, y + 112, DIM, &format!("Used by {count} objects"));
+            self.buttons.clear();
+            let mut control = |dx, dy, width, t: &str, a| {
+                let area = rect(x + dx, y + dy, width, 29);
+                g.fill(area, TILE);
+                g.text(x + dx + 10, y + dy + 5, TEXT, t);
+                self.buttons.push((area, a))
+            };
+            control(579, 8, 66, "Close", ClosePreview);
+            control(342, 151, 284, verb, Use(i));
+            if matches!(it.data, Data::Model(_)) {
+                control(342, 188, 284, "Replace mesh on selection", Replace(i));
+                control(342, 316, 138, "Rotate left", Turn(-0.4));
+                control(488, 316, 138, "Rotate right", Turn(0.4));
+            }
+            control(342, 225, 284, "Find next use in scene", Usage(i));
+            control(342, 262, 284, "Filter by folder", ShowFolder(i));
+        }
+        g.block(0, h - 29, w, 29, BASE);
+        if let Some(d) = &self.drag
+            && d.started
+            && let Some(o) = self.scene.objects.get(self.sel)
+        {
+            let v = match self.tool {
+                Tool::Move => o.position,
+                Tool::Scale => o.scale,
+                Tool::Rotate => [o.tilt[0], o.rotation, o.tilt[1]],
+            };
+            g.soft(left + 132, bottom - 39, 292, 27, BASE);
+            g.text(
+                left + 142,
+                bottom - 34,
+                ACCENT,
+                &format!("X  {:.2}      Y  {:.2}      Z  {:.2}", v[0], v[1], v[2]),
+            );
+        }
+        g.text(
+            12,
+            h - 24,
+            if self.lib.errors.is_empty() {
+                ACCENT
+            } else {
+                0xffae85
+            },
+            &short(&self.status, ((w - 410) / 8) as usize),
+        );
+        let n = self.lib.errors.len() + self.catalog.missing.len();
+        if self.inspect.is_none() && (n > 0 || !self.catalog.replacements.is_empty()) {
+            for (x, label, action) in [
+                (w - 355, format!("Issues: {n}"), Issue),
+                (
+                    w - 195,
+                    format!("Relink: {}", self.catalog.replacements.len()),
+                    Relink,
+                ),
+            ] {
+                if matches!(action, Issue) && n == 0
+                    || matches!(action, Relink) && self.catalog.replacements.is_empty()
+                {
+                    continue;
+                }
+                let b = rect(x, h - 27, 142, 24);
+                g.fill(b, TILE);
+                g.text(x + 10, h - 24, 0xffbd73, &label);
+                self.buttons.push((b, action));
+            }
+        } else {
+            g.text(
+                w - 401,
+                h - 24,
+                DIM,
+                "Arrows   Adjust    Shift + Up/Down   Z    Ctrl+Z   Undo",
+            );
+        }
+    }
+}
+
+impl Canvas {
+    fn soft(&self, x: i32, y: i32, w: i32, h: i32, color: u32) {
+        self.block(x + 3, y, w - 6, h, color);
+        self.block(x + 1, y + 1, w - 2, h - 2, color);
+        self.block(x, y + 3, w, h - 6, color)
+    }
+    fn cube(&self, x: i32, y: i32, c: u32) {
+        for i in 0..7 {
+            self.block(x + i, y + 3 - i / 2, 1, 8, c);
+            self.block(x + 12 - i, y + 3 - i / 2, 1, 8, c);
+            self.block(x + i, y + 4 + i / 2, 1, 7, (c & 0xfefefe) >> 1);
+            self.block(x + 12 - i, y + 4 + i / 2, 1, 7, c - ((c & 0xfcfcfc) >> 2));
+        }
+    }
+}
