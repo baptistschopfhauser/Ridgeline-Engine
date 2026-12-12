@@ -49,16 +49,19 @@ impl Studio {
             g.text(20, 25, TEXT, "Enlarge the window to at least 920 x 580");
             return;
         }
-        let left = if play { 0 } else { 188 };
-        let r = if play { w } else { w - 238 };
-        let bottom = if play {
+        let immersive = self.immersive && !play;
+        self.layout.window = (w, h);
+        let (sidebar, tray) = self.layout.size();
+        let left = if play || immersive { 0 } else { sidebar };
+        let r = if play || immersive { w } else { w - 238 };
+        let bottom = if play || immersive {
             h
         } else if self.browser {
-            h - 193
+            h - tray
         } else {
             h - 30
         };
-        let top = if self.standalone {
+        let top = if self.standalone || immersive {
             0
         } else if play {
             52
@@ -82,11 +85,11 @@ impl Studio {
             || render_size != (self.frame.w, self.frame.h)
         {
             let start = Instant::now();
-            self.frame.drive_pose = None;
+            let mut pose = None;
             let mut view = if let Some(rt) = &self.runtime {
                 let (pos, angle) = rt.display_pose(self.acc / openworld_engine::STEP);
                 let zoom = if rt.car.is_some() {
-                    self.frame.drive_pose = Some((pos, angle));
+                    pose = Some((pos, angle));
                     self.play_zoom.clamp(17., 48.)
                 } else {
                     self.play_zoom
@@ -96,15 +99,25 @@ impl Studio {
                 (self.center, self.angle, self.zoom)
             };
             view.2 *= render_size.1 as f64 / dim.1 as f64;
-            self.frame.pitch = (!play).then_some(self.fly.pitch);
-            self.frame.scene(
-                render_size,
-                self.runtime.as_ref().map_or(&self.scene, |rt| rt.scene()),
-                &self.lib,
-                view,
-                (!play).then_some(self.sel),
-                self.runtime.as_ref().and_then(|rt| rt.car.as_ref()),
-            );
+            self.render_ms = self
+                .frame
+                .render(viewport::Snapshot {
+                    size: render_size,
+                    scene: self.runtime.as_ref().map_or(&self.scene, |rt| rt.scene()),
+                    assets: &self.lib,
+                    camera: viewport::Camera {
+                        target: view.0,
+                        yaw: view.1,
+                        zoom: view.2,
+                        pitch: (!play).then_some(self.fly.pitch),
+                        perspective: self.frame.perspective,
+                    },
+                    selected: (!play).then_some(self.sel),
+                    drive: self.runtime.as_ref().and_then(|rt| rt.car.as_ref()),
+                    pose,
+                })
+                .as_secs_f32()
+                * 1000.;
             self.perf.update(&self.frame, dim);
             self.ms = start.elapsed().as_secs_f32() * 1000.;
             self.perf.record(self.ms);
@@ -122,6 +135,20 @@ impl Studio {
             },
         );
         self.widget_image(&g);
+        if immersive {
+            g.soft(12, 12, 190, 27, BASE);
+            g.text(22, 17, ACCENT, "F11   Restore workspace");
+            self.buttons.push((rect(12, 12, 190, 27), Immersive));
+            if self.stats {
+                g.text(
+                    220,
+                    17,
+                    TEXT,
+                    &format!("{:.0} FPS     {:.2} ms", self.fps, self.ms),
+                );
+            }
+            return;
+        }
         if self.standalone {
             let rt = self.runtime.as_ref().unwrap();
             g.block(20, 20, 410, 58, BASE);
@@ -204,8 +231,8 @@ impl Studio {
         };
         g.block(0, 0, w, 51, PANEL);
         g.cube(16, 18, ACCENT);
-        g.text(41, 17, TEXT, "OPENWORLD");
-        g.text(135, 17, DIM, "0.8");
+        g.text(41, 17, TEXT, "RIDGELINE");
+        g.text(124, 17, DIM, "0.8.1 RC");
         g.block(176, 12, 1, 27, 0x353942);
         g.block(0, 49, w, 2, BASE);
         if w > 1100 {
@@ -216,7 +243,7 @@ impl Studio {
                 if play {
                     "SIMULATION"
                 } else {
-                    "SCENE   /   Studio"
+                    "Ctrl+P   Commands"
                 },
             );
         }
@@ -414,7 +441,12 @@ impl Studio {
                     left + 22,
                     top + 179,
                     DIM,
-                    "Last 90 renders    /    orange above 16.7 ms",
+                    &format!(
+                        "CPU {:.2} ms   Buffers {:.1} MiB   F11 View",
+                        self.render_ms,
+                        (self.frame.buffer_bytes() + self.perf.pixels.capacity() * 4) as f32
+                            / 1048576.
+                    ),
                 );
             }
         }
@@ -476,8 +508,8 @@ impl Studio {
             button(
                 9,
                 99 + 31 * (i - self.scroll) as i32,
-                168,
-                &format!("{icon}    {}", short(&o.name, 15)),
+                left - 20,
+                &format!("{icon}    {}", short(&o.name, ((left - 83) / 7) as usize)),
                 Select(i),
                 i == self.sel,
             )
@@ -721,7 +753,7 @@ impl Studio {
         }
         if self.browser && self.levels.show {
             let y = bottom + 1;
-            g.block(0, y, r, 162, PANEL);
+            g.block(0, y, r, tray - 31, PANEL);
             g.text(14, y + 13, ACCENT, "LEVELS");
             button(98, y + 8, 80, "Blank", Blank, false);
             button(186, y + 8, 104, "Demo track", Demo, false);
@@ -776,7 +808,7 @@ impl Studio {
             }
         } else if self.browser {
             let y = bottom + 1;
-            g.block(0, y, r, 162, PANEL);
+            g.block(0, y, r, tray - 31, PANEL);
             if r > 888 {
                 g.text(
                     666,
@@ -846,7 +878,8 @@ impl Studio {
                             }
                 })
                 .collect();
-            let slots = ((r - 20) / 124).max(1) as usize;
+            let cols = ((r - 20) / 124).max(1) as usize;
+            let slots = cols * (1 + (tray - 193) / 120) as usize;
             let pages = list.len().div_ceil(slots).max(1);
             self.page = self.page.min(pages - 1);
             if pages > 1 {
@@ -877,7 +910,8 @@ impl Studio {
                 .take(slots)
                 .enumerate()
             {
-                let x = 12 + j as i32 * 124;
+                let x = 12 + (j % cols) as i32 * 124;
+                let y = y + (j / cols) as i32 * 120;
                 let b = rect(x, y + 43, 117, 112);
                 let hover = (x..x + 117).contains(&self.pointer.0)
                     && (y + 43..y + 155).contains(&self.pointer.1);
@@ -982,6 +1016,33 @@ impl Studio {
             control(342, 225, 284, "Find next use in scene", Usage(i));
             control(342, 262, 284, "Filter by folder", ShowFolder(i));
         }
+        if self.inspect.is_none() {
+            let (x, y) = self.pointer;
+            g.block(
+                left - 2,
+                94,
+                3,
+                bottom - 94,
+                if (x - left).abs() <= 3 || self.layout.active == Some(true) {
+                    ACCENT
+                } else {
+                    BASE
+                },
+            );
+            if self.browser {
+                g.block(
+                    0,
+                    bottom - 1,
+                    r,
+                    3,
+                    if (y - bottom).abs() <= 3 || self.layout.active == Some(false) {
+                        ACCENT
+                    } else {
+                        BASE
+                    },
+                );
+            }
+        }
         g.block(0, h - 29, w, 29, BASE);
         if let Some(d) = &self.drag
             && d.started
@@ -1037,6 +1098,50 @@ impl Studio {
                 DIM,
                 "Arrows   Adjust    Shift + Up/Down   Z    Ctrl+Z   Undo",
             );
+        }
+        if self.field == Some(input::Field::Command) {
+            self.buttons.clear();
+            let x = (w - 520) / 2;
+            let y = 106;
+            let entries = self.commands();
+            g.soft(x, y, 520, 84 + entries.len().max(1) as i32 * 32, BASE);
+            g.text(
+                x + 18,
+                y + 12,
+                ACCENT,
+                "COMMANDS   /   Search actions or objects",
+            );
+            g.text(x + 354, y + 12, DIM, "Enter   Run   Esc   Close");
+            g.block(x + 12, y + 36, 496, 30, PANEL);
+            g.text(x + 22, y + 42, TEXT, &format!("{}|", short(&self.text, 53)));
+            if entries.is_empty() {
+                g.text(x + 22, y + 81, DIM, "No matches");
+            }
+            for (i, (label, a)) in entries.into_iter().enumerate() {
+                let top = y + 74 + i as i32 * 32;
+                let hot = (x + 12..x + 508).contains(&self.pointer.0)
+                    && (top..top + 30).contains(&self.pointer.1);
+                g.soft(
+                    x + 12,
+                    top,
+                    496,
+                    30,
+                    if hot {
+                        0x404550
+                    } else if i == 0 {
+                        0x443626
+                    } else {
+                        PANEL
+                    },
+                );
+                g.text(
+                    x + 22,
+                    top + 6,
+                    if i == 0 { ACCENT } else { TEXT },
+                    &short(&label, 54),
+                );
+                self.buttons.push((rect(x + 12, top, 496, 30), a));
+            }
         }
     }
 }

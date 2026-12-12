@@ -17,6 +17,7 @@ impl Tool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Find,
+    Command,
     Tint,
     Snapshot,
     Name,
@@ -61,7 +62,11 @@ impl Studio {
             }
             '\r' | '\n' => {
                 self.field = None;
-                if f != Field::Find {
+                if f == Field::Command {
+                    if let Some((_, a)) = self.commands().first() {
+                        self.act(*a);
+                    }
+                } else if f != Field::Find {
                     self.act(super::Action::ApplyText(f))
                 }
                 return;
@@ -157,6 +162,16 @@ impl Studio {
         true
     }
     pub fn motion(&mut self, x: i32, y: i32, lift: bool) {
+        if let Some(horizontal) = self.layout.active {
+            if horizontal {
+                self.layout.width = x;
+            } else {
+                self.layout.height = self.layout.window.1 - y;
+            }
+            (self.layout.width, self.layout.height) = self.layout.size();
+            self.repaint = true;
+            return;
+        }
         let Some(d) = &mut self.drag else { return };
         let dx = (x - d.x) as f64 / self.zoom;
         let dz = (y - d.y) as f64 / self.zoom;

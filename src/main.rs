@@ -7,6 +7,8 @@ use openworld_engine::{
     starter,
 };
 use std::{fs, io, time::Instant};
+#[cfg(test)]
+mod baseline;
 mod catalog;
 mod flight;
 mod input;
@@ -21,11 +23,14 @@ mod platform;
 #[cfg(test)]
 mod soak;
 mod ui;
+mod viewport;
 mod widget;
+mod workspace;
 use assets::{Data, Library};
 use input::{Drag, Field, Tool};
 use platform::{Canvas, Rect};
 use std::path::Path;
+use viewport::Renderer;
 fn initial_scene() -> io::Result<Scene> {
     if cfg!(test) {
         return Ok(Scene::default());
@@ -34,6 +39,33 @@ fn initial_scene() -> io::Result<Scene> {
 }
 fn main() {
     if !cfg!(test) {
+        let old = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            use std::io::Write;
+            let dir = std::env::temp_dir().join("Ridgeline-crashes");
+            if fs::create_dir_all(&dir).is_ok()
+                && let Ok(mut log) =
+                    fs::OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(dir.join(format!(
+                        "panic-{}-{}.log",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                    )))
+            {
+                let _ = writeln!(
+                    log,
+                    "{} {info}\n{}",
+                    env!("CARGO_PKG_VERSION"),
+                    std::backtrace::Backtrace::force_capture()
+                );
+            }
+            old(info);
+        }));
         match launch::start() {
             Ok(true) => (),
             Ok(false) => return,
@@ -51,7 +83,21 @@ impl Studio {
             return;
         }
         self.drag = None;
+        if self.field == Some(Field::Command) {
+            self.field = None;
+            if let Some(&(_, a)) = self
+                .buttons
+                .iter()
+                .find(|(r, _)| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y))
+            {
+                self.act(a);
+            }
+            return;
+        }
         self.field = None;
+        if self.begin_resize(x, y) {
+            return;
+        }
         if let Some(&(_, a)) = self
             .buttons
             .iter()
@@ -156,6 +202,8 @@ enum Action {
     Stats,
     Scale,
     FrameLimit,
+    Immersive,
+    ResetPanels,
     Expand,
     Home,
     ToggleBrowser,
@@ -216,6 +264,9 @@ struct Studio {
     count: u32,
     since: Instant,
     ms: f32,
+    render_ms: f32,
+    immersive: bool,
+    layout: workspace::Layout,
     standalone: bool,
     material: bool,
     game_tab: bool,
@@ -255,6 +306,9 @@ impl Studio {
             count: 0,
             since: Instant::now(),
             ms: 0.,
+            render_ms: 0.,
+            immersive: false,
+            layout: workspace::Layout::load(),
             standalone,
             material: false,
             game_tab: false,
@@ -427,6 +481,17 @@ impl Studio {
         }
         if matches!(a, Perspective) {
             self.frame.perspective = !self.frame.perspective;
+            return;
+        }
+        if matches!(a, ResetPanels) && self.runtime.is_none() {
+            self.layout.width = 188;
+            self.layout.height = 193;
+            self.layout.active = Some(false);
+            self.end_resize();
+            return;
+        }
+        if matches!(a, Immersive) && self.runtime.is_none() {
+            self.immersive = !self.immersive;
             return;
         }
         if matches!(a, FrameLimit) {
@@ -1109,6 +1174,9 @@ fn measure_editor() {
     let root = Path::new("target/bench/assets");
     starter::seed(root).unwrap();
     let lib = Library::scan(root);
+    println!(
+        "fixed 1480x720, 1 warmup + 64 samples, deterministic geometry, camera yaw 0.30..0.60, no RNG"
+    );
     for scene in [levels::demo(&lib), levels::district(&lib)] {
         let mut f = render::Frame::editor();
         for scale in [100, 75] {
@@ -1133,6 +1201,11 @@ fn measure_editor() {
                 }
             }
             times.sort_by(f64::total_cmp);
+            println!(
+                "buffer bytes {} asset bytes {}",
+                f.buffer_bytes(),
+                lib.bytes
+            );
             println!(
                 "{} objects {scale}% median {:.2} ms p95 {:.2} ms",
                 scene.objects.len(),

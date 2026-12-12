@@ -1,4 +1,8 @@
-# OpenWorld Studio 0.8
+# Ridgeline Engine 0.8.1 RC1
+
+See [CHECKPOINT.md](CHECKPOINT.md) for native builds, the new controls and outstanding platform checks.
+
+## OpenWorld Studio 0.8 compatibility
 
 ### Bildrate
 

@@ -245,7 +245,7 @@ pub(super) fn run() {
         let mut close = XInternAtom(d, c"WM_DELETE_WINDOW".as_ptr(), 0);
         let protocols = XInternAtom(d, c"WM_PROTOCOLS".as_ptr(), 0);
         XSetWMProtocols(d, win, &mut close, 1);
-        XStoreName(d, win, c"OpenWorld Studio   /   Rust Engine".as_ptr());
+        XStoreName(d, win, c"Ridgeline Engine   /   Studio".as_ptr());
         XSelectInput(
             d,
             win,
@@ -291,6 +291,7 @@ pub(super) fn run() {
                             continue;
                         }
                         match key {
+                            112 if ctrl => app.open_commands(),
                             32 if app.runtime.is_some() => app.act(Pause),
                             114 if app.runtime.is_some() => app.act(Restart),
                             121 if ctrl => app.act(Redo),
@@ -306,6 +307,7 @@ pub(super) fn run() {
                                 app.act(PlayHere)
                             }
                             0xffc2 => app.act(Play),
+                            0xffc8 if app.runtime.is_none() => app.act(Immersive),
                             0xff1b if app.runtime.is_some() => app.act(Play),
                             _ => (),
                         }
@@ -325,6 +327,7 @@ pub(super) fn run() {
                         if e.input.detail == 3 {
                             app.fly.anchor = None;
                         }
+                        app.end_resize();
                         app.drag = None;
                     }
                     6 => {
@@ -338,6 +341,7 @@ pub(super) fn run() {
                     10 => {
                         focused = false;
                         app.fly.anchor = None;
+                        app.end_resize();
                         app.drag = None;
                     }
                     22 => {

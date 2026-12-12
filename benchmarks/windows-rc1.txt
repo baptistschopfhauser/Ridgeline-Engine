@@ -1,0 +1,10 @@
+Windows-11-10.0.26300-SP0
+fixed 1480x720, 1 warmup + 64 samples, deterministic geometry, camera yaw 0.30..0.60, no RNG
+buffer bytes 12787200 asset bytes 265024
+26 objects 100% median 9.33 ms p95 9.96 ms
+buffer bytes 12787200 asset bytes 265024
+26 objects 75% median 5.29 ms p95 5.91 ms
+buffer bytes 12787200 asset bytes 265024
+260 objects 100% median 12.67 ms p95 15.43 ms
+buffer bytes 12787200 asset bytes 265024
+260 objects 75% median 7.37 ms p95 8.39 ms

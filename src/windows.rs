@@ -69,7 +69,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 if MessageBoxW(
                     hwnd,
                     w!("Ungespeicherte Änderungen verwerfen?"),
-                    w!("OpenWorld Studio"),
+                    w!("Ridgeline Engine"),
                     MB_YESNO | MB_DEFBUTTON2,
                 ) == IDYES
                 {
@@ -113,14 +113,19 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 } else if wp & 1 != 0 {
                     app.motion(lp as i16 as i32, (lp >> 16) as i16 as i32, wp & 4 != 0)
                 } else {
+                    app.end_resize();
                     app.drag = None
                 }
             }),
             WM_RBUTTONUP | WM_KILLFOCUS => APP.with_borrow_mut(|app| {
                 app.fly.anchor = None;
+                app.end_resize();
                 app.drag = None;
             }),
-            WM_LBUTTONUP => APP.with_borrow_mut(|app| app.drag = None),
+            WM_LBUTTONUP => APP.with_borrow_mut(|app| {
+                app.end_resize();
+                app.drag = None
+            }),
             WM_KEYDOWN => APP.with_borrow_mut(|app| {
                 if app.field.is_some() {
                     return;
@@ -138,6 +143,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 }
                 if lp & (1 << 30) == 0 {
                     match wp as u32 {
+                        80 if ctrl => app.open_commands(),
                         73 if ctrl && !app.standalone && app.runtime.is_none() => {
                             PostMessageW(hwnd, WM_APP, 0, 0);
                         }
@@ -158,6 +164,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                             app.act(PlayHere)
                         }
                         116 => app.act(Play),
+                        122 if app.runtime.is_none() => app.act(Immersive),
                         27 if app.runtime.is_some() => app.act(Play),
                         _ => (),
                     }
@@ -256,7 +263,7 @@ pub(super) fn run() {
         let hwnd = CreateWindowExW(
             0,
             class,
-            w!("OpenWorld Studio   /   Rust Engine"),
+            w!("Ridgeline Engine   /   Studio"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -471,7 +478,7 @@ fn pick_files(hwnd: HWND) {
         lpstrFilter: w!(
             "Assets\0*.obj;*.fbx;*.glb;*.stl;*.png;*.jpg;*.jpeg;*.bmp;*.tga\0Meshes\0*.obj;*.fbx;*.glb;*.stl\0Textures\0*.png;*.jpg;*.jpeg;*.bmp;*.tga\0"
         ),
-        lpstrTitle: w!("Import to OpenWorld"),
+        lpstrTitle: w!("Import to Ridgeline"),
         lpstrFile: buf.as_mut_ptr(),
         nMaxFile: buf.len() as u32,
         Flags: OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR,

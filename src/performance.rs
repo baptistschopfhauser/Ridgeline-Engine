@@ -100,17 +100,8 @@ impl Performance {
             }
         }
     }
-    pub fn pick(&self, f: &Frame, x: usize, y: usize) -> Option<usize> {
-        let (w, h) = if self.output == (0, 0) {
-            (f.w, f.h)
-        } else {
-            self.output
-        };
-        if x >= w || y >= h {
-            return None;
-        }
-        let id = f.ids[(y * f.h / h) * f.w + x * f.w / w];
-        id.checked_sub(1).map(|i| i as usize)
+    pub fn pick(&self, f: &impl super::viewport::Renderer, x: usize, y: usize) -> Option<usize> {
+        f.pick(self.output, x, y)
     }
 }
 #[test]

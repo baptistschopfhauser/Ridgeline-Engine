@@ -107,6 +107,9 @@ fn shade(c: u32, f: u32) -> u32 {
     ((((c & 0xff00ff) * f) >> 8) & 0xff00ff) | ((((c & 0xff00) * f) >> 8) & 0xff00)
 }
 impl Frame {
+    pub fn allocated_bytes(&self) -> usize {
+        4 * (self.rgb.capacity() + self.depth.capacity() + self.ids.capacity())
+    }
     pub fn editor() -> Self {
         Self {
             perspective: true,
