@@ -63,7 +63,7 @@ impl Studio {
             '\r' | '\n' => {
                 self.field = None;
                 if f == Field::Command {
-                    if let Some((_, a)) = self.commands().first() {
+                    if let Some((_, a)) = self.commands().get(self.command_row) {
                         self.act(*a);
                     }
                 } else if f != Field::Find {
@@ -74,6 +74,7 @@ impl Studio {
             _ if !c.is_control() && self.text.len() < 96 => self.text.push(c),
             _ => return,
         }
+        self.command_row = 0;
         if f == Field::Find {
             self.query = self.text.clone();
             self.page = 0;
@@ -162,6 +163,12 @@ impl Studio {
         true
     }
     pub fn motion(&mut self, x: i32, y: i32, lift: bool) {
+        if self.layout.right_drag {
+            self.layout.inspector = self.layout.window.0 - x;
+            self.layout.inspector = self.layout.right();
+            self.repaint = true;
+            return;
+        }
         if let Some(horizontal) = self.layout.active {
             if horizontal {
                 self.layout.width = x;

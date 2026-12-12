@@ -11,7 +11,7 @@ pub fn folder() -> io::Result<()> {
     .spawn()?;
     Ok(())
 }
-pub fn headless(demo: bool) -> io::Result<String> {
+pub fn headless(demo: bool, scene_path: &str) -> io::Result<String> {
     let dir = Path::new(assets::ROOT);
     if demo {
         starter::seed(dir)?
@@ -26,7 +26,7 @@ pub fn headless(demo: bool) -> io::Result<String> {
         }
         scene
     } else {
-        load(PATH)?
+        load(scene_path)?
     };
     build(&scene, &lib)
 }

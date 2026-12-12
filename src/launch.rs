@@ -48,8 +48,13 @@ pub fn start() -> io::Result<bool> {
     let Some(flag) = args.next() else {
         return Ok(true);
     };
-    if flag == "--build" || flag == "--build-demo" {
-        let name = package::headless(flag == "--build-demo")?;
+    let scene_path = if flag == "--build-b" || flag == "--validate-b" || flag == "--recover-b" {
+        workspace::ALT
+    } else {
+        PATH
+    };
+    if flag == "--build" || flag == "--build-demo" || flag == "--build-b" {
+        let name = package::headless(flag == "--build-demo", scene_path)?;
         println!("{}", root.join(name).display());
         return Ok(false);
     }
@@ -69,13 +74,13 @@ pub fn start() -> io::Result<bool> {
         }
         return Ok(false);
     }
-    if flag == "--recover" {
-        recovery::restore(PATH)?;
+    if flag == "--recover" || flag == "--recover-b" {
+        recovery::restore(scene_path)?;
         return Ok(false);
     }
-    if flag == "--validate" {
+    if flag == "--validate" || flag == "--validate-b" {
         let lib = Library::scan(Path::new(assets::ROOT));
-        let s = load(PATH)?;
+        let s = load(scene_path)?;
         package::dependencies(&s, &lib)?;
         if !lib.errors.is_empty() {
             return Err(io::Error::other(lib.errors.join("\n")));

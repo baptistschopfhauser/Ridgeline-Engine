@@ -267,6 +267,9 @@ pub(super) fn run() {
                         if app.field.is_some() {
                             let sym = XLookupKeysym(&mut e.input, (e.input.state & 1) as i32);
                             match sym {
+                                0xff52 | 0xff54 if app.field == Some(input::Field::Command) => {
+                                    app.navigate_command(sym == 0xff54)
+                                }
                                 0xff0d => app.type_char('\r'),
                                 0xff08 => app.type_char('\u{8}'),
                                 0xff1b => app.type_char('\u{1b}'),
@@ -357,7 +360,7 @@ pub(super) fn run() {
                         && e.client.format == 32
                         && e.client.data[0] == close =>
                     {
-                        if confirm || !app.dirty {
+                        if confirm || !(app.dirty || app.other_dirty()) {
                             break 'frames;
                         }
                         confirm = true;

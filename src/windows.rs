@@ -1,4 +1,6 @@
 use super::*;
+#[path = "dock_window.rs"]
+mod dock_window;
 use std::{
     cell::RefCell,
     ptr::{null, null_mut},
@@ -65,7 +67,7 @@ thread_local! {static BACK:RefCell<(HBITMAP,i32,i32)>=const{RefCell::new((null_m
 unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            WM_CLOSE if APP.with_borrow(|a| a.dirty) => {
+            WM_CLOSE if APP.with_borrow(|a| a.dirty || a.other_dirty()) => {
                 if MessageBoxW(
                     hwnd,
                     w!("Ungespeicherte Änderungen verwerfen?"),
@@ -122,12 +124,20 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 app.end_resize();
                 app.drag = None;
             }),
-            WM_LBUTTONUP => APP.with_borrow_mut(|app| {
-                app.end_resize();
-                app.drag = None
-            }),
+            WM_LBUTTONUP | WM_CAPTURECHANGED => {
+                if msg == WM_LBUTTONUP && GetCapture() == hwnd {
+                    ReleaseCapture();
+                }
+                APP.with_borrow_mut(|app| {
+                    app.end_resize();
+                    app.drag = None
+                });
+            }
             WM_KEYDOWN => APP.with_borrow_mut(|app| {
                 if app.field.is_some() {
+                    if app.field == Some(input::Field::Command) && matches!(wp, 38 | 40) {
+                        app.navigate_command(wp == 40);
+                    }
                     return;
                 }
                 let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
@@ -173,16 +183,23 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             }),
             WM_RBUTTONDOWN => APP
                 .with_borrow_mut(|app| app.right_press(lp as i16 as i32, (lp >> 16) as i16 as i32)),
-            WM_LBUTTONDOWN => APP.with_borrow_mut(|app| {
-                let p = POINT {
-                    x: lp as i16 as i32,
-                    y: (lp >> 16) as i16 as i32,
-                };
-                app.click(p.x, p.y);
-                if std::mem::take(&mut app.request_import) {
-                    PostMessageW(hwnd, WM_APP, 0, 0);
+            WM_LBUTTONDOWN => {
+                APP.with_borrow_mut(|app| {
+                    let p = POINT {
+                        x: lp as i16 as i32,
+                        y: (lp >> 16) as i16 as i32,
+                    };
+                    app.click(p.x, p.y);
+                    if std::mem::take(&mut app.request_import) {
+                        PostMessageW(hwnd, WM_APP, 0, 0);
+                    }
+                });
+                if APP.with_borrow(|a| {
+                    a.layout.active.is_some() || a.layout.right_drag || a.drag.is_some()
+                }) {
+                    SetCapture(hwnd);
                 }
-            }),
+            }
             WM_MOUSEWHEEL => APP.with_borrow_mut(|app| {
                 let mut p = POINT {
                     x: lp as i16 as i32,
@@ -348,6 +365,10 @@ fn run_window() {
                     SendMessageW(hwnd, WM_PAINT, 0, 0);
                     assert!(APP.with_borrow(|a| !a.frame.rgb.is_empty()));
                 }
+                if !APP.with_borrow(|a| a.standalone) {
+                    let mut tools = dock_window::Tools::default();
+                    tools.verify(hwnd);
+                }
                 ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
                 assert_ne!(IsIconic(hwnd), 0);
                 SendMessageW(hwnd, WM_PAINT, 0, 0);
@@ -373,6 +394,7 @@ fn run_window() {
             windows_sys::Win32::UI::Shell::DragAcceptFiles(hwnd, 1);
         }
         ShowWindow(hwnd, SW_SHOW);
+        let mut tools = dock_window::Tools::default();
         let mut msg = MSG::default();
         let mut next = Instant::now();
         loop {
@@ -390,6 +412,7 @@ fn run_window() {
             if IsWindow(hwnd) == 0 {
                 return;
             }
+            tools.sync(hwnd);
             if GetForegroundWindow() != hwnd || IsIconic(hwnd) != 0 {
                 MsgWaitForMultipleObjectsEx(0, null(), 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                 next = Instant::now();
@@ -489,6 +512,20 @@ fn editor_snapshot() {
             std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
         )
         .unwrap();
+        app.act(Action::SceneTab(true));
+        app.act(Action::Demo);
+        app.act(Action::Add);
+        app.act(Action::Dock(2));
+        app.draw(Canvas(dc), w, h);
+        GdiFlush();
+        fs::write(
+            "target/workspace.bgra",
+            std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
+        )
+        .unwrap();
+        app.act(Action::SceneTab(false));
+        app.act(Action::Dock(0));
+        assert_eq!(app.scene.objects.len(), 260);
         if app.frame.gpu_active() {
             app.act(Action::RendererSwitch);
         }

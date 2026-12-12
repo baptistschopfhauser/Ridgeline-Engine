@@ -34,3 +34,23 @@ with tempfile.TemporaryDirectory() as tmp:
         run(player / ('Player' + suffix), '--gpu', '--smoke')
     shutil.make_archive(str(root / 'target/ci-player'),'zip',player)
 print('Native editor, scene and standalone checks passed')
+
+# Scene B must never overwrite Scene A during backup recovery or export.
+with tempfile.TemporaryDirectory() as tmp:
+    project = Path(tmp)
+    run(exe, '--project', project, '--build-demo')
+    demo = next((project / 'Builds').glob('Player-*'))
+    shutil.copytree(demo / 'project-data', project / 'project-data', dirs_exist_ok=True)
+    primary=project / 'project-data/scene.json'
+    alternate=primary.with_name('scene-b.json')
+    original=primary.read_bytes()
+    alternate.with_suffix('.json.bak').write_bytes(original)
+    alternate.write_bytes(b'{')
+    run(exe,'--project',project,'--recover-b')
+    run(exe,'--project',project,'--validate-b')
+    run(exe,'--project',project,'--build-b')
+    exported=next(p for p in (project / 'Builds').glob('Player-*') if p!=demo)
+    run(exported / ('Player'+suffix),'--smoke')
+    assert primary.read_bytes()==original
+    assert next(alternate.parent.glob('scene-b.json.*.damaged')).read_bytes()==b'{'
+print('Independent Scene B recovery and export passed')

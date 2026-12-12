@@ -204,6 +204,12 @@ enum Action {
     RendererSwitch,
     Immersive,
     ResetPanels,
+    SceneTab(bool),
+    InspectAsset(usize),
+    Dock(u8),
+    #[cfg(windows)]
+    Detach,
+    Revision(usize),
     Expand,
     Home,
     ToggleBrowser,
@@ -267,6 +273,10 @@ struct Studio {
     render_ms: f32,
     immersive: bool,
     layout: workspace::Layout,
+    other: Option<Box<workspace::Document>>,
+    second: bool,
+    command_row: usize,
+    messages: std::collections::VecDeque<String>,
     standalone: bool,
     material: bool,
     game_tab: bool,
@@ -309,6 +319,10 @@ impl Studio {
             render_ms: 0.,
             immersive: false,
             layout: workspace::Layout::load(),
+            other: None,
+            second: false,
+            command_row: 0,
+            messages: Default::default(),
             standalone,
             material: false,
             game_tab: false,
@@ -339,6 +353,12 @@ impl Studio {
                 && !std::env::args_os().any(|a| a == "--cpu")
             {
                 app.frame.set_gpu(true);
+            }
+            if !cfg!(windows) {
+                app.layout.detached = false;
+            }
+            if app.layout.detached {
+                app.browser = false;
             }
             if standalone {
                 app.lib = Library::scan(Path::new(assets::ROOT));
@@ -407,6 +427,7 @@ impl Studio {
                     self.inspect = None;
                     self.lib = lib;
                     if std::mem::take(&mut self.catalog.waiting)
+                        && !self.second
                         && self.runtime.is_none()
                         && !self.dirty
                         && self.scene == Scene::default()
@@ -432,6 +453,7 @@ impl Studio {
     }
     fn act(&mut self, a: Action) {
         self.apply(a);
+        self.log_status();
         if matches!(
             a,
             Action::Relink
@@ -521,6 +543,12 @@ impl Studio {
             return;
         }
         if matches!(a, ResetPanels) && self.runtime.is_none() {
+            self.layout.detached = false;
+            self.layout.bounds = None;
+            self.layout.inspector = 238;
+            self.layout.dock = 0;
+            self.browser = true;
+            self.levels.show = false;
             self.layout.width = 188;
             self.layout.height = 193;
             self.layout.active = Some(false);
@@ -576,7 +604,44 @@ impl Studio {
             return;
         }
         match a {
+            SceneTab(second) => {
+                self.switch_scene(second);
+                return;
+            }
+            InspectAsset(i) => {
+                self.inspect_asset(i);
+                return;
+            }
+            #[cfg(windows)]
+            Detach => {
+                self.layout.detached = true;
+                if self.layout.dock == 0 {
+                    self.layout.dock = 1;
+                }
+                self.browser = false;
+                self.levels.show = false;
+                self.layout.persist();
+                return;
+            }
+            Dock(mode) => {
+                self.layout.detached = false;
+                self.browser = true;
+                self.levels.show = false;
+                self.layout.dock = mode;
+                self.layout.persist();
+                return;
+            }
+            Revision(index) => {
+                let current = self.history.len();
+                if index <= current + self.redo.len() {
+                    for _ in 0..current.abs_diff(index) {
+                        self.act(if index < current { Undo } else { Redo });
+                    }
+                }
+                return;
+            }
             Field(f) => {
+                self.command_row = 0;
                 self.field = Some(f);
                 self.text.clear();
                 if f == input::Field::Find {
@@ -619,6 +684,9 @@ impl Studio {
                 return;
             }
             Levels => {
+                self.layout.detached = false;
+                self.layout.dock = 0;
+                self.layout.persist();
                 self.browser = true;
                 self.levels.show = !self.levels.show;
                 self.levels.refresh();
@@ -714,6 +782,10 @@ impl Studio {
                 self.page = self.page.saturating_add_signed(d);
                 return;
             }
+            ToggleBrowser if self.layout.dock != 0 => {
+                self.act(Dock(0));
+                return;
+            }
             ToggleBrowser => {
                 if self.levels.show {
                     self.levels.show = false;
@@ -775,7 +847,7 @@ impl Studio {
         let old = self.scene.clone();
         match a {
             Save => {
-                self.status = match recovery::save_project(&self.scene, PATH) {
+                self.status = match recovery::save_project(&self.scene, self.scene_path()) {
                     Ok(()) => {
                         self.dirty = false;
                         self.levels.pending = false;

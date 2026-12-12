@@ -24,16 +24,21 @@ impl Studio {
         self.field = None;
         self.drag = None;
         if let Some(Action::Use(i)) = action {
-            if self.lib.items.get(i).is_some() {
-                let mut preview = Inspect {
-                    index: i,
-                    angle: 0.64,
-                    zoom: 1.,
-                    pixels: vec![],
-                };
-                preview.update(&self.lib);
-                self.inspect = Some(preview);
-            }
+            self.inspect_asset(i);
+        } else {
+            self.inspect = None;
+        }
+    }
+    pub fn inspect_asset(&mut self, i: usize) {
+        if self.lib.items.get(i).is_some() {
+            let mut preview = Inspect {
+                index: i,
+                angle: 0.64,
+                zoom: 1.,
+                pixels: vec![],
+            };
+            preview.update(&self.lib);
+            self.inspect = Some(preview);
         } else {
             self.inspect = None
         }

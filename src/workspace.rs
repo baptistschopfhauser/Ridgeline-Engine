@@ -2,6 +2,16 @@ use super::*;
 const CONFIG: &str = "project-data/.studio/layout.json";
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Layout {
+    #[serde(default = "default_inspector")]
+    pub inspector: i32,
+    #[serde(default)]
+    pub dock: u8,
+    #[serde(default)]
+    pub detached: bool,
+    #[serde(default)]
+    pub bounds: Option<[i32; 4]>,
+    #[serde(skip)]
+    pub right_drag: bool,
     pub width: i32,
     pub height: i32,
     #[serde(skip)]
@@ -9,9 +19,17 @@ pub struct Layout {
     #[serde(skip)]
     pub active: Option<bool>,
 }
+fn default_inspector() -> i32 {
+    238
+}
 impl Default for Layout {
     fn default() -> Self {
         Self {
+            inspector: 238,
+            dock: 0,
+            detached: false,
+            bounds: None,
+            right_drag: false,
             width: 188,
             height: 193,
             window: (0, 0),
@@ -29,6 +47,20 @@ impl Layout {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     }
+    pub fn right(&self) -> i32 {
+        self.inspector
+            .clamp(238, (self.window.0 - self.size().0 - 494).clamp(238, 480))
+    }
+    pub fn persist(&self) {
+        if cfg!(test) || launch::smoke() {
+            return;
+        }
+        let result = fs::create_dir_all(Path::new(CONFIG).parent().unwrap())
+            .and_then(|_| recovery::replace(CONFIG, &serde_json::to_vec(self)?));
+        if let Err(e) = result {
+            eprintln!("Layout save failed: {e}");
+        }
+    }
     pub fn size(&self) -> (i32, i32) {
         let (w, h) = self.window;
         (
@@ -45,7 +77,11 @@ impl Studio {
         let (w, h) = self.layout.window;
         let (left, height) = self.layout.size();
         let bottom = h - if self.browser { height } else { 30 };
-        if self.browser && x < w - 238 && (y - bottom).abs() <= 3 {
+        if y >= 94 && y < h - 30 && (x - (w - self.layout.right())).abs() <= 3 {
+            self.layout.right_drag = true;
+            return true;
+        }
+        if self.browser && x < w - self.layout.right() && (y - bottom).abs() <= 3 {
             self.layout.active = Some(false);
         } else if y >= 94 && y < bottom && (x - left).abs() <= 3 {
             self.layout.active = Some(true);
@@ -53,18 +89,9 @@ impl Studio {
         self.layout.active.is_some()
     }
     pub fn end_resize(&mut self) {
-        if self.layout.active.take().is_none() || cfg!(test) {
-            return;
-        }
-        let write = || -> io::Result<()> {
-            let path = Path::new(CONFIG);
-            fs::create_dir_all(path.parent().unwrap())?;
-            let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-            fs::write(&tmp, serde_json::to_vec(&self.layout)?)?;
-            fs::rename(tmp, path)
-        };
-        if let Err(e) = write() {
-            self.status = format!("Cannot save layout: {e}");
+        let right = std::mem::take(&mut self.layout.right_drag);
+        if self.layout.active.take().is_some() || right {
+            self.layout.persist();
         }
     }
 }
@@ -93,6 +120,13 @@ impl Studio {
         use Action::*;
         let needle = self.text.trim().to_lowercase();
         let mut entries: Vec<_> = [
+            ("Scene A   Main", SceneTab(false)),
+            ("Scene B   Alternate", SceneTab(true)),
+            #[cfg(windows)]
+            ("Float console and timeline", Detach),
+            ("Console   Session log", Dock(1)),
+            ("Timeline   Edit history", Dock(2)),
+            ("Save active scene   Ctrl + S", Save),
             ("Play from spawn   F5", Play),
             ("Play here   Shift + F5", PlayHere),
             ("Full viewport   F11", Immersive),
@@ -127,6 +161,17 @@ impl Studio {
                     .map(|(i, o)| (format!("Object   {}   #{}", o.name, o.id), Select(i))),
             );
         }
+        if !needle.is_empty() {
+            entries.extend(
+                self.lib
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, it)| it.name.to_lowercase().contains(&needle))
+                    .take(8)
+                    .map(|(i, it)| (format!("Asset   {}", it.name), InspectAsset(i))),
+            );
+        }
         entries.truncate(8);
         entries
     }
@@ -157,4 +202,152 @@ fn command_input_isolated() {
     }
     a.type_char('\r');
     assert!(a.immersive);
+}
+
+pub const ALT: &str = "project-data/scene-b.json";
+pub struct Document {
+    scene: Scene,
+    history: Vec<Scene>,
+    redo: Vec<Scene>,
+    sel: usize,
+    dirty: bool,
+    center: [f64; 3],
+    angle: f64,
+    zoom: f64,
+    fly: flight::Flight,
+    perspective: bool,
+    scroll: usize,
+    levels: levels::Levels,
+    tool: Tool,
+}
+impl Studio {
+    pub fn scene_path(&self) -> &'static str {
+        if self.second { ALT } else { PATH }
+    }
+    pub fn other_dirty(&self) -> bool {
+        self.other.as_ref().is_some_and(|d| d.dirty)
+    }
+    pub fn log_status(&mut self) {
+        if self.messages.back() != Some(&self.status) {
+            if self.messages.len() >= 128 {
+                self.messages.pop_front();
+            }
+            self.messages.push_back(self.status.clone());
+        }
+    }
+    pub fn switch_scene(&mut self, second: bool) {
+        if self.second == second || self.runtime.is_some() || self.standalone {
+            return;
+        }
+        if self.other.is_none() {
+            let scene = if cfg!(test) {
+                Scene::default()
+            } else {
+                match load(ALT) {
+                    Ok(s) => s,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => Scene::default(),
+                    Err(e) => {
+                        self.status = format!("Cannot open Scene B: {e}");
+                        return;
+                    }
+                }
+            };
+            self.other = Some(Box::new(Document {
+                scene,
+                history: vec![],
+                redo: vec![],
+                sel: 0,
+                dirty: false,
+                center: [0., 4., -16.],
+                angle: 0.55,
+                zoom: 13.,
+                fly: Default::default(),
+                perspective: true,
+                scroll: 0,
+                levels: Default::default(),
+                tool: Tool::Move,
+            }));
+        }
+        self.fly.anchor = None;
+        let doc = self.other.as_mut().unwrap();
+        macro_rules! exchange { ($($field:ident),*)=>{$(std::mem::swap(&mut self.$field,&mut doc.$field);)*};}
+        exchange!(
+            scene, history, redo, sel, dirty, center, angle, zoom, fly, scroll, levels, tool
+        );
+        std::mem::swap(&mut self.frame.perspective, &mut doc.perspective);
+        self.second = second;
+        self.catalog.resolve(&self.lib, &self.scene);
+        self.buttons.clear();
+        self.widget = Default::default();
+        self.field = None;
+        self.repaint = true;
+        self.status = format!("Active   /   {}", self.scene_path());
+    }
+}
+#[test]
+fn separate_documents() {
+    let mut a = Studio::new(Scene::default());
+    a.act(Action::Add);
+    let first = a.scene.clone();
+    let selected = a.sel;
+    a.zoom = 27.;
+    a.act(Action::SceneTab(true));
+    assert!(a.other_dirty());
+    assert_eq!(a.scene_path(), ALT);
+    assert!(a.history.is_empty());
+    a.act(Action::Blank);
+    let b = a.scene.clone();
+    a.act(Action::SceneTab(false));
+    assert_eq!(a.scene, first);
+    assert_eq!(a.sel, selected);
+    assert_eq!(a.zoom, 27.);
+    a.act(Action::Revision(0));
+    assert_eq!(a.scene, Scene::default());
+    a.act(Action::Revision(1));
+    assert_eq!(a.scene, first);
+    a.act(Action::SceneTab(true));
+    assert_eq!(a.scene, b);
+    a.act(Action::Play);
+    a.act(Action::SceneTab(false));
+    assert!(a.second);
+}
+impl Studio {
+    pub fn navigate_command(&mut self, down: bool) {
+        let n = self.commands().len().max(1);
+        self.command_row = (self.command_row + if down { 1 } else { n - 1 }) % n;
+    }
+}
+
+#[test]
+fn legacy_layout_and_command_navigation() {
+    let mut a = Studio::new(Scene::default());
+    a.layout = serde_json::from_str(r#"{"width":220,"height":210}"#).unwrap();
+    a.layout.window = (1400, 800);
+    assert!(a.begin_resize(1162, 250));
+    a.motion(1030, 250, false);
+    a.end_resize();
+    assert_eq!(a.layout.right(), 370);
+    a.layout.window = (920, 580);
+    assert_eq!(a.layout.right(), 238);
+    a.open_commands();
+    a.navigate_command(true);
+    a.type_char('\r');
+    assert!(a.second);
+    a.open_commands();
+    a.navigate_command(false);
+    a.type_char('a');
+    assert_eq!(a.command_row, 0);
+}
+#[test]
+fn asset_command_opens_preview() {
+    let root = Path::new("target/search-test/assets");
+    starter::seed(root).unwrap();
+    let mut a = Studio::new(Scene::default());
+    a.lib = Library::scan(root);
+    a.open_commands();
+    for c in "cabin.obj".chars() {
+        a.type_char(c);
+    }
+    a.type_char('\r');
+    assert!(a.inspect.is_some());
 }

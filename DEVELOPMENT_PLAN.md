@@ -1,12 +1,12 @@
 # Ridgeline Engine development plan
 
-**12 December 2026 | 0.9.0 Windows Stable | Native Rust | Windows and Linux**
+**12 December 2026 | 0.10.0 Windows Stable | Native Rust | Windows and Linux**
 
 **Next action (0.8.1-2)** — Check [Native checks](https://github.com/baptistschopfhauser/Ridgeline-Engine/actions/workflows/native.yml) on the same commit for Windows and Ubuntu. If there is no run, dispatch the workflow on main. Record the run URL and download both reports.
 
 [Backlog](DEVELOPMENT_BACKLOG.csv) · [Test instructions](CHECKPOINT.md) · [Recovery](BASELINE.md) · [CPU measurements](benchmarks/windows-rc1.txt)
 
-## [0.9.0 Windows Stable](RELEASE.md)
+## [0.10.0 Windows Stable](RELEASE.md)
 
 The Windows CPU editor and exported player have a separate stable build. D3D11 remains experimental. The cross-platform reliability and GPU reviews remain open.
 
@@ -28,7 +28,7 @@ The full checklist below separates tests that passed locally from implementation
 | --- | --- | --- |
 | 0.8.1 — Reliability | Restored the 0.8 baseline, built offline and passed 49 Windows checks, including a private scene copy and standalone startup. | Hosted CI results, native Linux testing and matching interactive checks on both systems. |
 | 0.9 — GPU rendering | The CPU backend accepts scene snapshots and reports timings. Windows F8 switching and GPU color and picking comparisons pass. | Native GPU presentation, DX12 and Vulkan, cross-platform visual parity and recovery tests. |
-| 0.10 — Workspace | Ctrl+P searches commands and objects. F11 expands the viewport. Two panel dimensions persist. | Docking, independent views, scene tabs, monitor changes, keyboard and DPI testing. |
+| 0.10 — Workspace | Two independent scene documents, Ctrl+P asset search, resizable panels and a floating Windows session window. | General docking, simultaneous views, physical monitor changes and DPI verification. |
 
 Git records v0.8.0 at b91941f, RC1 work at 12ed03f and the README at b155481. The local origin/main reference pointed to b155481 at review time.
 
@@ -154,19 +154,25 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [ ] Test pointer capture, focused text input, keyboard navigation and multiple display scales.
 - [ ] **0.10-2** *In progress* — Build dockable, resizable and floating Outliner, Inspector, Content Browser, Console, Timeline shell and viewport panels. Persist and reset workspaces. [Evidence](src/workspace.rs)
   - [x] Resize the Outliner and asset tray. Persist, clamp and reset their dimensions.
-  - [ ] Add movable dock tabs, floating panels, Console and Timeline.
+  - [x] Resize Inspector, float Console and edit Timeline on Windows, dock again and persist placement.
+  - [ ] Allow arbitrary rearrangement and floating of the remaining panels.
   - [ ] Restore a saved layout after disconnecting a monitor.
 - [ ] **0.10-3** *In progress* — Add tabs for multiple scenes and viewports, fullscreen, command palette, global search, key bindings, context menus, tooltips and notifications. [Evidence](src/ui.rs)
   - [x] Expand the viewport with F11 and return to the workspace.
   - [x] Search commands and scene objects with Ctrl+P. Keep text input separate from transform shortcuts.
-  - [ ] Add independent scene tabs and viewports with separate selection and undo state.
-  - [ ] Extend search across assets. Add remapping, context menus, tooltips and notifications.
+  - [x] Save two independent scene tabs with separate cameras, selection and undo state.
+  - [ ] Display more than one live viewport simultaneously.
+  - [x] Search assets, preview the selected result and navigate with arrow keys.
+  - [ ] Add remapping, extended context menus, tooltips and notifications.
 - [ ] **0.10-4** *In progress* — Design original branding, icons, splash and loading progress, light and dark themes, UI scaling, preferences and project settings. [Evidence](src/windows.rs)
   - [x] Show Ridgeline branding in the window and toolbar.
   - [ ] Complete icons, splash, loading progress and themes.
   - [ ] Verify persisted settings, preferences and 125-200% UI scaling.
 
 - [ ] **0.10-G** Release review. Move a panel across displays, restart and restore it. Edit two scenes independently. Typing in a field never moves an object. Test keyboard navigation and 125–200% scaling.
+
+  - [x] Verify separate scene files and restore the floating tools after a Windows restart.
+  - [ ] Verify on physical displays at 125-200% scaling.
 
 ### 0.11 · Engine modules and ECS
 

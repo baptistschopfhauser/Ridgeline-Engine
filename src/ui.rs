@@ -44,6 +44,7 @@ impl Studio {
         if w < 32 || h < 32 {
             return;
         }
+        self.log_status();
         let play = self.runtime.is_some();
         if !play && (w < 920 || h < 580) {
             g.text(20, 25, TEXT, "Enlarge the window to at least 920 x 580");
@@ -53,7 +54,11 @@ impl Studio {
         self.layout.window = (w, h);
         let (sidebar, tray) = self.layout.size();
         let left = if play || immersive { 0 } else { sidebar };
-        let r = if play || immersive { w } else { w - 238 };
+        let r = if play || immersive {
+            w
+        } else {
+            w - self.layout.right()
+        };
         let bottom = if play || immersive {
             h
         } else if self.browser {
@@ -174,6 +179,7 @@ impl Studio {
             );
             return;
         }
+        let other = self.other_dirty();
         let mut button = |x: i32, y: i32, width: i32, t: &str, a: Action, active: bool| {
             let b = rect(x, y, width, 27);
             let hover =
@@ -245,10 +251,43 @@ impl Studio {
         g.block(0, 0, w, 51, PANEL);
         g.cube(16, 18, ACCENT);
         g.text(41, 17, TEXT, "RIDGELINE");
-        g.text(124, 17, DIM, "0.9.0");
+        g.text(124, 17, DIM, "0.10");
         g.block(176, 12, 1, 27, 0x353942);
         g.block(0, 49, w, 2, BASE);
-        if w > 1260 {
+        if !play && w >= 1200 {
+            let (a, b) = if self.second {
+                (other, self.dirty)
+            } else {
+                (self.dirty, other)
+            };
+            button(
+                832,
+                12,
+                69,
+                if a { "A  *" } else { "Scene A" },
+                SceneTab(false),
+                !self.second,
+            );
+            button(
+                905,
+                12,
+                69,
+                if b { "B  *" } else { "Scene B" },
+                SceneTab(true),
+                self.second,
+            );
+        }
+        if !play && w < 1200 {
+            button(
+                830,
+                12,
+                if w >= 1120 { w - 1056 } else { w - 838 },
+                if self.second { "B > A" } else { "A > B" },
+                SceneTab(!self.second),
+                other,
+            );
+        }
+        if w > 1360 {
             g.text(
                 w - 385,
                 17,
@@ -301,7 +340,7 @@ impl Studio {
                 78,
                 "Content",
                 ToggleBrowser,
-                self.browser && !self.levels.show,
+                self.browser && !self.levels.show && self.layout.dock == 0,
             );
             button(
                 751,
@@ -312,7 +351,7 @@ impl Studio {
                 self.levels.show && self.browser,
             );
         }
-        if cfg!(windows) && w >= 1060 {
+        if cfg!(windows) && w >= 1120 {
             button(
                 w - 222,
                 12,
@@ -563,7 +602,7 @@ impl Studio {
         }
         button(9, bottom - 40, 83, "Reset view", Home, false);
         button(98, bottom - 40, 80, "Road", Road, self.scene.road);
-        g.block(r + 1, 52, 237, h - 82, PANEL);
+        g.block(r + 1, 52, w - r - 1, h - 82, PANEL);
         button(
             r + 8,
             58,
@@ -798,7 +837,60 @@ impl Studio {
                 g.text(r + 15, 575, TEXT, &info);
             }
         }
-        if self.browser && self.levels.show {
+        if self.browser && self.layout.dock != 0 && !self.levels.show {
+            let y = bottom + 1;
+            g.block(0, y, r, tray - 31, PANEL);
+            button(12, y + 8, 92, "Content", Dock(0), false);
+            button(110, y + 8, 92, "Console", Dock(1), self.layout.dock == 1);
+            button(208, y + 8, 106, "Timeline", Dock(2), self.layout.dock == 2);
+            #[cfg(windows)]
+            if r > 700 {
+                button(r - 102, y + 8, 90, "Float", Detach, false);
+            }
+            if self.layout.dock == 1 {
+                g.text(337, y + 13, DIM, "SESSION   /   Latest messages first");
+                for (i, msg) in self
+                    .messages
+                    .iter()
+                    .rev()
+                    .take(((tray - 76) / 23) as usize)
+                    .enumerate()
+                {
+                    let line = y + 44 + i as i32 * 23;
+                    g.text(18, line, DIM, &format!("{:03}", self.messages.len() - i));
+                    g.text(
+                        67,
+                        line,
+                        if i == 0 { ACCENT } else { TEXT },
+                        &short(msg, ((r - 82) / 8) as usize),
+                    );
+                }
+            } else {
+                let current = self.history.len();
+                let total = current + self.redo.len();
+                g.text(
+                    337,
+                    y + 13,
+                    DIM,
+                    &format!("EDIT HISTORY   /   Revision {current} of {total}"),
+                );
+                let cols = ((r - 28) / 76).max(1) as usize;
+                let slots = cols * ((tray - 82) / 34).max(1) as usize;
+                let start = current
+                    .saturating_sub(slots / 2)
+                    .min((total + 1).saturating_sub(slots));
+                for (j, i) in (start..=total).take(slots).enumerate() {
+                    button(
+                        14 + (j % cols) as i32 * 76,
+                        y + 45 + (j / cols) as i32 * 34,
+                        70,
+                        &format!("#{i:02}"),
+                        Revision(i),
+                        i == current,
+                    );
+                }
+            }
+        } else if self.browser && self.levels.show {
             let y = bottom + 1;
             g.block(0, y, r, tray - 31, PANEL);
             g.text(14, y + 13, ACCENT, "LEVELS");
@@ -856,17 +948,12 @@ impl Studio {
         } else if self.browser {
             let y = bottom + 1;
             g.block(0, y, r, tray - 31, PANEL);
-            if r > 888 {
-                g.text(
-                    666,
-                    y + 13,
-                    DIM,
-                    if r > 1040 {
-                        "CONTENT BROWSER    /    Right click to inspect"
-                    } else {
-                        "CONTENT BROWSER"
-                    },
-                );
+            if r > 855 {
+                button(661, y + 8, 86, "Console", Dock(1), false);
+                button(753, y + 8, 92, "Timeline", Dock(2), false);
+                if r > 1030 {
+                    g.text(862, y + 13, DIM, "Right click to inspect");
+                }
             }
             for (i, t) in ["All", "Meshes", "Textures"].into_iter().enumerate() {
                 button(
@@ -1076,6 +1163,17 @@ impl Studio {
                     BASE
                 },
             );
+            g.block(
+                r - 1,
+                94,
+                3,
+                h - 124,
+                if (x - r).abs() <= 3 || self.layout.right_drag {
+                    ACCENT
+                } else {
+                    BASE
+                },
+            );
             if self.browser {
                 g.block(
                     0,
@@ -1156,7 +1254,7 @@ impl Studio {
                 x + 18,
                 y + 12,
                 ACCENT,
-                "COMMANDS   /   Search actions or objects",
+                "SEARCH   /   Actions, objects, assets",
             );
             g.text(x + 354, y + 12, DIM, "Enter   Run   Esc   Close");
             g.block(x + 12, y + 36, 496, 30, PANEL);
@@ -1175,7 +1273,7 @@ impl Studio {
                     30,
                     if hot {
                         0x404550
-                    } else if i == 0 {
+                    } else if i == self.command_row {
                         0x443626
                     } else {
                         PANEL
@@ -1184,7 +1282,7 @@ impl Studio {
                 g.text(
                     x + 22,
                     top + 6,
-                    if i == 0 { ACCENT } else { TEXT },
+                    if i == self.command_row { ACCENT } else { TEXT },
                     &short(&label, 54),
                 );
                 self.buttons.push((rect(x + 12, top, 496, 30), a));
