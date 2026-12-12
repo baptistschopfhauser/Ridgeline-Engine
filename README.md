@@ -71,6 +71,10 @@ cargo build --release --frozen
 
 The [native checks](.github/workflows/native.yml) also exercise editor startup, scene validation, benchmarks, and the exported player. See [the checkpoint report](CHECKPOINT.md) for the Python test driver and [baseline recovery](BASELINE.md) for offline builds.
 
+## License
+
+Ridgeline Engine is licensed under the [MIT License](LICENSE).
+
 ## Roadmap
 
 | Milestone | Scope | Status |

@@ -2,6 +2,7 @@
 name = "openworld-engine"
 version = "0.8.1-rc.1"
 edition = "2024"
+license = "MIT"
 
 
 [dependencies]
