@@ -42,6 +42,9 @@ pub fn start() -> io::Result<bool> {
         }
     }
     std::env::set_current_dir(&root)?;
+    while args.peek().is_some_and(|x| x == "--cpu" || x == "--gpu") {
+        args.next();
+    }
     let Some(flag) = args.next() else {
         return Ok(true);
     };

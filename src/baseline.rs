@@ -77,3 +77,68 @@ fn copied_project_round_trip() {
     save(&a.scene, &out).unwrap();
     assert_eq!(load(&out).unwrap(), scene);
 }
+
+#[cfg(windows)]
+#[test]
+fn gpu_demo_parity() {
+    let root = Path::new("target/gpu-check/assets");
+    starter::seed(root).unwrap();
+    let lib = Library::scan(root);
+    let mut cpu = render::Frame::editor();
+    let mut gpu = render::Frame::editor();
+    gpu.set_gpu(true);
+    if !gpu.gpu_active() {
+        println!("No hardware backend: {:?}", gpu.backend_error);
+        assert!(std::env::var_os("RIDGELINE_REQUIRE_GPU").is_none());
+        return;
+    }
+    for scene in [levels::demo(&lib), levels::district(&lib)] {
+        let rt = Runtime::new(&scene);
+        for play in [false, true] {
+            let mut times = [Vec::new(), Vec::new()];
+            for n in 0..21 {
+                let size = match n {
+                    0 => (640, 360),
+                    1 => (960, 540),
+                    _ => (1280, 720),
+                };
+                let view = if play {
+                    ([0., 0.55, 0.], 0., 24.)
+                } else {
+                    ([0., 3., -16.], 0.3 + (n % 16) as f64 * 0.02, 24.)
+                };
+                for (i, f) in [&mut cpu, &mut gpu].into_iter().enumerate() {
+                    let now = Instant::now();
+                    f.scene(
+                        size,
+                        &scene,
+                        &lib,
+                        view,
+                        (!play).then_some(0),
+                        if play { rt.car.as_ref() } else { None },
+                    );
+                    if n > 2 {
+                        times[i].push(now.elapsed().as_secs_f64() * 1000.);
+                    }
+                }
+                assert!(gpu.gpu_active(), "{:?}", gpu.backend_error);
+                let pixels = cpu.rgb.len();
+                let changed = cpu.ids.iter().zip(&gpu.ids).filter(|(l, r)| l != r).count();
+                let colors = cpu.rgb.iter().zip(&gpu.rgb).filter(|(l, r)| l != r).count();
+                assert!(changed < pixels / 1000, "{changed} ID differences");
+                assert!(colors < pixels / 100, "{colors} color differences");
+            }
+            for t in &mut times {
+                t.sort_by(f64::total_cmp);
+            }
+            println!(
+                "{} objects play={play} 1280x720 CPU {:.2} ms D3D11 {:.2} ms",
+                scene.objects.len(),
+                times[0][9],
+                times[1][9]
+            );
+        }
+    }
+    gpu.set_gpu(false);
+    assert!(!gpu.gpu_active());
+}

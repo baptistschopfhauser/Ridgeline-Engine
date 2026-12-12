@@ -2,7 +2,7 @@
 
 A native 3D game engine and scene editor written in Rust. Build a scene, fly through it, and press **F5** to play it without leaving the editor.
 
-**0.8.1 RC1** · Windows tested · Linux/X11 validation pending · CPU rendering
+**0.9 Preview 1** | Windows CPU and experimental Direct3D 11 | Linux CPU validation pending
 
 ![Ridgeline Studio with City Run open, the rotation tool active and the asset browser below the viewport](docs/editor.png)
 
@@ -76,7 +76,7 @@ The [native checks](.github/workflows/native.yml) also exercise editor startup, 
 | Milestone | Scope | Status |
 | --- | --- | --- |
 | 0.8.1 | Native checks, regression fixtures, profiling | Release candidate |
-| 0.9 | GPU viewport and player using wgpu, DX12 and Vulkan | CPU interface in place |
+| 0.9 | GPU viewport and player using wgpu, DX12 and Vulkan | Windows D3D11 preview available |
 | 0.10 | Dockable workspace, multiple scenes and viewports | Early editor tools available |
 
-The current renderer runs on the CPU. The GPU backend and full docking system are planned. [Windows benchmark results](benchmarks/windows-rc1.txt) measure rendering time separately from window presentation.
+Press **F8** on Windows to switch between CPU and GPU in the editor or player. The editor remembers your choice per project. Use **F5** to play and **Esc** to stop. See [preview measurements and limitations](PREVIEW.md).

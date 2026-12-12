@@ -42,6 +42,8 @@ jobs:
     strategy:
       matrix:
         os: [Windows, Linux]
+    env:
+      RIDGELINE_REQUIRE_GPU: "1"
     runs-on: [self-hosted, '${{ matrix.os }}', ridgeline-gpu]
     timeout-minutes: 30
     steps:

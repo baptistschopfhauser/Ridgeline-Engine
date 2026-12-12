@@ -83,7 +83,7 @@ pub(super) fn export(scene: &Scene, lib: &Library, root: &Path, exe: &Path) -> i
                 .to_str()
                 .ok_or(io::ErrorKind::InvalidInput)?,
         )?;
-        fs::write(work.join("player.mode"), "OpenWorld 0.8")?;
+        fs::write(work.join("player.mode"), "Ridgeline 0.9 preview 1")?;
         fs::copy(
             exe,
             work.join(if cfg!(windows) {

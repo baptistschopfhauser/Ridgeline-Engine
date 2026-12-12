@@ -1,10 +1,14 @@
 # Ridgeline Engine development plan
 
-**12 December 2026 | 0.8.1 RC1 | Native Rust | Windows and Linux**
+**12 December 2026 | 0.9 Preview 1 | Native Rust | Windows and Linux**
 
 **Next action (0.8.1-2)** — Check [Native checks](https://github.com/baptistschopfhauser/Ridgeline-Engine/actions/workflows/native.yml) on the same commit for Windows and Ubuntu. If there is no run, dispatch the workflow on main. Record the run URL and download both reports.
 
 [Backlog](DEVELOPMENT_BACKLOG.csv) · [Test instructions](CHECKPOINT.md) · [Recovery](BASELINE.md) · [CPU measurements](benchmarks/windows-rc1.txt)
+
+## [0.9 Preview 1](PREVIEW.md)
+
+Windows now has an optional Direct3D 11 compute path. The earlier reliability gate remains open.
 
 ## 0.8.1 checklist at a glance
 
@@ -23,7 +27,7 @@ The full checklist below separates tests that passed locally from implementation
 | Milestone | Verified work | What still blocks acceptance |
 | --- | --- | --- |
 | 0.8.1 — Reliability | Restored the 0.8 baseline, built offline and passed 49 Windows checks, including a private scene copy and standalone startup. | Hosted CI results, native Linux testing and matching interactive checks on both systems. |
-| 0.9 — GPU rendering | The CPU backend accepts scene snapshots and reports timings. Scaled picking and resize tests pass. | Native GPU presentation, DX12 and Vulkan, backend selection, visual parity and recovery tests. |
+| 0.9 — GPU rendering | The CPU backend accepts scene snapshots and reports timings. Windows F8 switching and GPU color and picking comparisons pass. | Native GPU presentation, DX12 and Vulkan, cross-platform visual parity and recovery tests. |
 | 0.10 — Workspace | Ctrl+P searches commands and objects. F11 expands the viewport. Two panel dimensions persist. | Docking, independent views, scene tabs, monitor changes, keyboard and DPI testing. |
 
 Git records v0.8.0 at b91941f, RC1 work at 12ed03f and the README at b155481. The local origin/main reference pointed to b155481 at review time.
@@ -59,7 +63,7 @@ The benchmark renders at 1480 × 720 before scaling. It uses one warmup, 64 samp
 
 ## Reading the backlog
 
-The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 3 rows are done, 22 are in progress, 2 are blocked and 86 are planned. Work packages vary in size, so row counts do not measure percentage completion.
+The 113 rows cover 21 milestones, including acceptance reviews. At this checkpoint, 3 rows are done, 24 are in progress, 2 are blocked and 84 are planned. Work packages vary in size, so row counts do not measure percentage completion.
 
 The CSV is the working queue. Maintain stable IDs and update status, evidence and notes together. Independent checks and prototypes can proceed early. Close a milestone only after all its dependencies and its separate acceptance review pass.
 
@@ -121,17 +125,20 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [x] Pass immutable scene, library, camera, selected object and output dimensions to the CPU backend.
   - [x] Test scaled picking after resize and report elapsed time and buffer allocation.
   - [ ] Remove direct CPU pixel dependencies from UI presentation.
-  - [ ] Add backend selection and a tested fallback after GPU initialization failure.
+  - [x] Switch via F8 and test CPU recovery on workload overflow.
+  - [ ] Force and verify fallback after GPU initialization failure.
 - [ ] **0.9-2** *Blocked* — Prototype wgpu and WGSL on native windows. Prove DirectX 12 on Windows and Vulkan on Linux. Test winit before replacing platform event loops. [Evidence](Cargo.toml)
   - [ ] Resolve wgpu and winit in a connected checkout with locked dependencies.
   - [ ] Create a WGSL test surface on Windows DX12 and Linux Vulkan.
   - [ ] Record adapter, DPI, minimize, resize and device recovery results.
-- [ ] **0.9-3** Implement vertex and index buffers, depth testing, texture sampling, camera uniforms, ground, road, selection IDs, outlines and gizmo overlays. [Evidence](src/render.rs)
-  - [ ] Render one textured GPU mesh and compare UVs, depth and camera orientation against the CPU fixture.
+- [ ] **0.9-3** *In progress* - Implement vertex and index buffers, depth testing, texture sampling, camera uniforms, ground, road, selection IDs, outlines and gizmo overlays. [Evidence](src/render.rs)
+  - [x] Compare textured editor and Play frames against CPU colors and picking IDs.
+  - [ ] Verify indexed geometry and camera uniforms.
   - [ ] Draw the road and ground. Compare object IDs, outlines and gizmos at three render scales.
-- [ ] **0.9-4** Add GPU resource ownership, asynchronous staging, shader cache and hot reload. Introduce a render graph, compute pass, GPU timestamps and device recovery. [Evidence](src/viewport.rs)
+- [ ] **0.9-4** *In progress* - Add GPU resource ownership, asynchronous staging, shader cache and hot reload. Introduce a render graph, compute pass, GPU timestamps and device recovery. [Evidence](src/viewport.rs)
+  - [x] Reuse GPU buffers and dispatch a tiled compute shader.
   - [ ] Track GPU resource lifetimes and asynchronous uploads.
-  - [ ] Test shader caching, hot reload, a compute pass, GPU timing and recovery after device loss.
+  - [ ] Test shader caching, hot reload, GPU timing and recovery after device loss.
 
 - [ ] **0.9-G** Release review. Demo and City Run run in editor and player on both backends. Compare screenshots and picks at three scales. Exercise resize, minimize, device failure and CPU fallback.
 

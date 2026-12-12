@@ -1,3 +1,6 @@
+#[cfg(windows)]
+#[path = "d3d.rs"]
+mod d3d;
 #[path = "ground.rs"]
 mod ground;
 use super::assets::{Data, Library, Mesh, Texture, Tri};
@@ -28,6 +31,9 @@ f 5/1 8/2 4/3 1/4",
 });
 #[derive(Default)]
 pub struct Frame {
+    #[cfg(windows)]
+    gpu: Option<d3d::Gpu>,
+    pub backend_error: Option<String>,
     pub perspective: bool,
     pub drive_pose: Option<([f64; 3], f64)>,
     pub pitch: Option<f64>,
@@ -107,6 +113,37 @@ fn shade(c: u32, f: u32) -> u32 {
     ((((c & 0xff00ff) * f) >> 8) & 0xff00ff) | ((((c & 0xff00) * f) >> 8) & 0xff00)
 }
 impl Frame {
+    pub fn gpu_active(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.gpu.is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+    pub fn set_gpu(&mut self, enable: bool) {
+        self.backend_error = None;
+        #[cfg(windows)]
+        {
+            self.gpu = if enable {
+                match d3d::Gpu::new(false) {
+                    Ok(g) => Some(g),
+                    Err(e) => {
+                        self.backend_error = Some(e);
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+        }
+        #[cfg(not(windows))]
+        if enable {
+            self.backend_error = Some("D3D11 preview requires Windows".into());
+        }
+    }
     pub fn allocated_bytes(&self) -> usize {
         4 * (self.rgb.capacity() + self.depth.capacity() + self.ids.capacity())
     }
@@ -159,6 +196,11 @@ impl Frame {
             self.bounds[1] = self.bounds[1].min(ys.start);
             self.bounds[2] = self.bounds[2].max(xs.end);
             self.bounds[3] = self.bounds[3].max(ys.end);
+        }
+        #[cfg(windows)]
+        if let Some(gpu) = &mut self.gpu {
+            gpu.triangle([a, b, c], mat, light, xs, ys);
+            return;
         }
         let inv_area = area.recip();
         // Restrict large triangles to the span crossing each pixel row.
@@ -335,6 +377,10 @@ impl Frame {
             k,
             inv: self.inv,
         };
+        #[cfg(windows)]
+        if let Some(gpu) = &mut self.gpu {
+            gpu.begin(w, h, self.inv);
+        }
         self.floor(&cam, drive.map(|d| d.road_x).or(scene.road.then_some(0.)));
         for o in &scene.objects {
             self.contact(
@@ -404,7 +450,17 @@ impl Frame {
             ] {
                 self.draw(&cam, [x, height, z], size, angle, &CUBE, solid(color));
             }
-        } else if let Some(i) = sel {
+        }
+        #[cfg(windows)]
+        if let Some(gpu) = &mut self.gpu
+            && let Err(reason) = gpu.finish(&mut self.rgb, &mut self.ids, &self.depth)
+        {
+            self.gpu = None;
+            self.backend_error = Some(reason);
+            self.scene(dim, scene, lib, view, sel, drive);
+            return;
+        }
+        if let Some(i) = sel.filter(|_| drive.is_none()) {
             let id = i as u32 + 1;
             let [x0, y0, x1, y1] = self.bounds;
             for y in y0.max(1)..y1.min(h.saturating_sub(1)) {
@@ -530,4 +586,55 @@ mod tests {
             assert_eq!(f.ids[92 * 300 + 150], 1);
         }
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn d3d_parity() {
+    let mut f = Frame::editor();
+    let s = Scene::default();
+    let lib = Library::default();
+    let mut cpu = Frame::editor();
+    for warp in [false, true] {
+        let device = d3d::Gpu::new(warp);
+        if !warp && device.is_err() {
+            println!("No hardware backend: {:?}", device.err());
+            continue;
+        }
+        f.gpu = Some(device.unwrap());
+        for dim in [(641, 359), (320, 180), (480, 270)] {
+            for frame in [&mut cpu, &mut f] {
+                frame.scene(
+                    dim,
+                    &s,
+                    &lib,
+                    (s.objects[0].position, 0.5, 12.),
+                    Some(0),
+                    None,
+                );
+            }
+            assert!(f.gpu_active(), "{:?}", f.backend_error);
+            let hits = cpu.ids.iter().filter(|&&id| id != 0).count();
+            let diff = cpu.ids.iter().zip(&f.ids).filter(|(a, b)| a != b).count();
+            println!("warp={warp} {dim:?} hits {hits} diff {diff}");
+            assert!(hits > 500 && diff < hits / 100 + 1);
+            assert_eq!(f.ids[dim.0 * (dim.1 / 2) + dim.0 / 2], 1);
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn gpu_budget_falls_back() {
+    let mut f = Frame::editor();
+    f.gpu = Some(d3d::Gpu::new(true).unwrap());
+    let mut s = Scene::default();
+    s.objects = vec![s.objects[0].clone(); 200];
+    let view = (s.objects[0].position, 0.5, 0.2);
+    f.scene((128, 128), &s, &Library::default(), view, None, None);
+    assert!(!f.gpu_active());
+    assert!(f.backend_error.is_some());
+    let mut cpu = Frame::editor();
+    cpu.scene((128, 128), &s, &Library::default(), view, None, None);
+    assert_eq!(f.rgb, cpu.rgb);
 }

@@ -202,6 +202,7 @@ enum Action {
     Stats,
     Scale,
     FrameLimit,
+    RendererSwitch,
     Immersive,
     ResetPanels,
     Expand,
@@ -331,6 +332,15 @@ impl Studio {
             scroll: 0,
         };
         if !cfg!(test) {
+            if (std::env::args_os().any(|a| a == "--gpu")
+                || (cfg!(windows)
+                    && !standalone
+                    && fs::read_to_string("project-data/.studio/renderer.txt")
+                        .is_ok_and(|s| s.trim() == "d3d11")))
+                && !std::env::args_os().any(|a| a == "--cpu")
+            {
+                app.frame.set_gpu(true);
+            }
             if standalone {
                 app.lib = Library::scan(Path::new(assets::ROOT));
                 app.play_spawn = app.scene.game.spawn;
@@ -475,6 +485,34 @@ impl Studio {
                 }
                 _ => (),
             }
+        }
+        if matches!(a, RendererSwitch) {
+            self.frame.set_gpu(!self.frame.gpu_active());
+            if !self.standalone && !cfg!(test) {
+                let dir = Path::new("project-data/.studio");
+                if let Err(e) = fs::create_dir_all(dir).and_then(|_| {
+                    fs::write(
+                        dir.join("renderer.txt"),
+                        if self.frame.gpu_active() {
+                            "d3d11"
+                        } else {
+                            "cpu"
+                        },
+                    )
+                }) {
+                    self.status = format!("Cannot save renderer preference: {e}");
+                    return;
+                }
+            }
+            self.perf.samples.clear();
+            self.status = self.frame.backend_error.clone().unwrap_or_else(|| {
+                if self.frame.gpu_active() {
+                    "Direct3D 11 compute active".into()
+                } else {
+                    "CPU renderer active".into()
+                }
+            });
+            return;
         }
         if self.standalone {
             return;

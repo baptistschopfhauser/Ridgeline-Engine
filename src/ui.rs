@@ -150,6 +150,19 @@ impl Studio {
             return;
         }
         if self.standalone {
+            g.block(20, 82, 210, 26, BASE);
+            g.text(
+                30,
+                87,
+                ACCENT,
+                if self.frame.gpu_active() {
+                    "F8   GPU / Direct3D 11"
+                } else if self.frame.backend_error.is_some() {
+                    "F8   CPU fallback"
+                } else {
+                    "F8   CPU renderer"
+                },
+            );
             let rt = self.runtime.as_ref().unwrap();
             g.block(20, 20, 410, 58, BASE);
             g.text(32, 27, ACCENT, &rt.hud());
@@ -232,12 +245,12 @@ impl Studio {
         g.block(0, 0, w, 51, PANEL);
         g.cube(16, 18, ACCENT);
         g.text(41, 17, TEXT, "RIDGELINE");
-        g.text(124, 17, DIM, "0.8.1 RC");
+        g.text(124, 17, DIM, "0.9 P1");
         g.block(176, 12, 1, 27, 0x353942);
         g.block(0, 49, w, 2, BASE);
-        if w > 1100 {
+        if w > 1260 {
             g.text(
-                w - 248,
+                w - 385,
                 17,
                 DIM,
                 if play {
@@ -297,6 +310,22 @@ impl Studio {
                 "Levels",
                 Levels,
                 self.levels.show && self.browser,
+            );
+        }
+        if cfg!(windows) && w >= 1060 {
+            button(
+                w - 222,
+                12,
+                126,
+                if self.frame.gpu_active() {
+                    "GPU   D3D11   F8"
+                } else if self.frame.backend_error.is_some() {
+                    "CPU fallback   F8"
+                } else {
+                    "CPU   /   GPU   F8"
+                },
+                RendererSwitch,
+                self.frame.gpu_active(),
             );
         }
         button(w - 89, 12, 74, "Stats", Stats, self.stats);
@@ -384,7 +413,7 @@ impl Studio {
                 top + 17,
                 ACCENT,
                 &format!(
-                    "{} FPS    CPU {:.2} ms   {} tris",
+                    "{} FPS    Frame {:.2} ms   {} tris",
                     fps, self.ms, self.frame.tris
                 ),
             );
@@ -442,13 +471,22 @@ impl Studio {
                     top + 179,
                     DIM,
                     &format!(
-                        "CPU {:.2} ms   Buffers {:.1} MiB   F11 View",
+                        "Render {:.2} ms   Host buffers {:.1} MiB",
                         self.render_ms,
                         (self.frame.buffer_bytes() + self.perf.pixels.capacity() * 4) as f32
                             / 1048576.
                     ),
                 );
             }
+        }
+        if let Some(reason) = &self.frame.backend_error {
+            g.soft(left + 12, top + 220, 410, 28, BASE);
+            g.text(
+                left + 20,
+                top + 225,
+                0xffbc69,
+                &format!("CPU fallback   {}", short(reason, 37)),
+            );
         }
         if self.frame.limited {
             g.text(

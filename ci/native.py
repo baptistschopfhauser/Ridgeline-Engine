@@ -29,5 +29,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run(exe, '--project', project, '--validate')
     run(exe, '--project', project, '--smoke')
     run(player / ('Player' + suffix), '--smoke')
+    if os.name == 'nt':
+        run(exe, '--project', project, '--gpu', '--smoke')
+        run(player / ('Player' + suffix), '--gpu', '--smoke')
     shutil.make_archive(str(root / 'target/ci-player'),'zip',player)
 print('Native editor, scene and standalone checks passed')

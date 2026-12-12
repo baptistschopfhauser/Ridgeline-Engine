@@ -164,6 +164,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                             app.act(PlayHere)
                         }
                         116 => app.act(Play),
+                        119 => app.act(RendererSwitch),
                         122 if app.runtime.is_none() => app.act(Immersive),
                         27 if app.runtime.is_some() => app.act(Play),
                         _ => (),
@@ -228,6 +229,12 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     }
 }
 pub(super) fn run() {
+    run_window();
+    // Release the driver before Windows begins thread-local teardown under loader lock.
+    APP.with_borrow_mut(|app| app.frame.set_gpu(false));
+}
+
+fn run_window() {
     match initial_scene() {
         Ok(s) => APP.with_borrow_mut(|app| {
             app.scene = s;
@@ -242,7 +249,7 @@ pub(super) fn run() {
                 MessageBoxW(
                     null_mut(),
                     w!("project-data/scene.json kann nicht geladen werden."),
-                    w!("OpenWorld"),
+                    w!("Ridgeline"),
                     MB_ICONERROR,
                 );
             }
@@ -280,6 +287,15 @@ pub(super) fn run() {
             SendMessageW(hwnd, WM_KEYDOWN, 116, 0);
             SendMessageW(hwnd, WM_PAINT, 0, 0);
             assert!(APP.with_borrow(|a| a.runtime.is_some() && !a.frame.rgb.is_empty()));
+            if std::env::var_os("RIDGELINE_REQUIRE_GPU").is_some()
+                && std::env::args_os().any(|a| a == "--gpu")
+            {
+                assert!(APP.with_borrow(|a| a.frame.gpu_active()));
+            }
+            if !APP.with_borrow(|a| a.standalone) {
+                SendMessageW(hwnd, WM_KEYDOWN, 27, 0);
+                assert!(APP.with_borrow(|a| a.runtime.is_none()));
+            }
             DestroyWindow(hwnd);
             return;
         }
@@ -383,6 +399,10 @@ fn editor_snapshot() {
         fs::write("target/view3.bgra", pixels).unwrap();
         app.fly.anchor = None;
         app.act(Action::District);
+        app.act(Action::RendererSwitch);
+        if std::env::var_os("RIDGELINE_REQUIRE_GPU").is_some() {
+            assert!(app.frame.gpu_active());
+        }
         app.act(Action::Play);
         app.draw(Canvas(dc), w, h);
         GdiFlush();
@@ -399,6 +419,9 @@ fn editor_snapshot() {
             std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
         )
         .unwrap();
+        if app.frame.gpu_active() {
+            app.act(Action::RendererSwitch);
+        }
         app.act(Action::Demo);
         app.stats = true;
         app.perf = performance::Performance::default();

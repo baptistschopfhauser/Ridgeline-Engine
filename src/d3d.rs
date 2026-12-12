@@ -1,0 +1,406 @@
+//! Windows SDK D3D11 compute path. All COM ownership stays on the render thread.
+use super::{Material, Tri};
+use std::{
+    collections::HashMap,
+    ffi::c_void,
+    ops::Range,
+    ptr::{null, null_mut},
+};
+type Ptr = *mut c_void;
+type Result<T> = std::result::Result<T, String>;
+#[link(name = "d3d11")]
+unsafe extern "system" {
+    fn D3D11CreateDevice(
+        adapter: Ptr,
+        driver: u32,
+        software: Ptr,
+        flags: u32,
+        levels: *const u32,
+        count: u32,
+        sdk: u32,
+        device: *mut Ptr,
+        level: *mut u32,
+        ctx: *mut Ptr,
+    ) -> i32;
+}
+#[link(name = "d3dcompiler")]
+unsafe extern "system" {
+    fn D3DCompile(
+        src: *const u8,
+        len: usize,
+        name: Ptr,
+        defines: Ptr,
+        includes: Ptr,
+        entry: *const i8,
+        profile: *const i8,
+        flags: u32,
+        flags2: u32,
+        code: *mut Ptr,
+        errors: *mut Ptr,
+    ) -> i32;
+}
+#[derive(Default)]
+struct Com(Ptr);
+// Vtable slots follow d3d11.h (ID3D11Device/DeviceContext) and ID3DBlob.
+// Every call supplies the exact ABI signature, with the interface as first argument.
+macro_rules! call{
+ ($o:expr,$slot:expr,$typ:ty $(,$arg:expr)* )=>{{
+ let obj=$o.0;assert!(!obj.is_null());
+ let addr=*(*(obj as *const *const Ptr)).add($slot);
+ let method=std::mem::transmute::<Ptr,$typ>(addr);
+ method(obj $(,$arg)*)
+ }}
+}
+impl Drop for Com {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                call!(self, 2, unsafe extern "system" fn(Ptr) -> u32);
+            }
+        }
+    }
+}
+fn check(hr: i32) -> Result<()> {
+    if hr < 0 {
+        Err(format!("D3D11 error 0x{hr:08x}"))
+    } else {
+        Ok(())
+    }
+}
+#[repr(C)]
+struct Mapped {
+    ptr: Ptr,
+    row: u32,
+    depth: u32,
+}
+struct Buffer {
+    raw: Com,
+    view: Com,
+    words: usize,
+}
+impl Buffer {
+    fn create(dev: &Com, words: usize, bind: u32) -> Result<Self> {
+        let bytes = u32::try_from(words * 4).map_err(|_| "Buffer too large")?;
+        // D3D11_BUFFER_DESC: dynamic input, default output or staging readback.
+        let (usage, access) = match bind {
+            8 => (2, 0x10000),
+            0 => (3, 0x20000),
+            _ => (0, 0),
+        };
+        let desc = [bytes, usage, bind, access, 0, 0];
+        let mut raw = Com::default();
+        let mut view = Com::default();
+        unsafe {
+            check(call!(
+                dev,
+                3,
+                unsafe extern "system" fn(Ptr, *const u32, Ptr, *mut Ptr) -> i32,
+                desc.as_ptr(),
+                null_mut(),
+                &mut raw.0
+            ))?;
+            if bind != 0 {
+                // DXGI_FORMAT_R32_UINT, BUFFER view, first element zero.
+                let spec = [42u32, 1, 0, words as u32, 0, 0];
+                check(call!(
+                    dev,
+                    if bind == 8 { 7 } else { 8 },
+                    unsafe extern "system" fn(Ptr, Ptr, *const u32, *mut Ptr) -> i32,
+                    raw.0,
+                    spec.as_ptr(),
+                    &mut view.0
+                ))?;
+            }
+        }
+        Ok(Self { raw, view, words })
+    }
+    fn map(&self, ctx: &Com, mode: u32) -> Result<*mut u32> {
+        let mut out = Mapped {
+            ptr: null_mut(),
+            row: 0,
+            depth: 0,
+        };
+        unsafe {
+            check(call!(
+                ctx,
+                14,
+                unsafe extern "system" fn(Ptr, Ptr, u32, u32, u32, *mut Mapped) -> i32,
+                self.raw.0,
+                0,
+                mode,
+                0,
+                &mut out
+            ))?;
+        }
+        if out.ptr.is_null() {
+            return Err("Device lost".into());
+        }
+        Ok(out.ptr.cast())
+    }
+    fn unmap(&self, ctx: &Com) {
+        unsafe {
+            call!(
+                ctx,
+                15,
+                unsafe extern "system" fn(Ptr, Ptr, u32),
+                self.raw.0,
+                0
+            )
+        }
+    }
+}
+pub(super) struct Gpu {
+    dev: Com,
+    ctx: Com,
+    shader: Com,
+    input: Option<Buffer>,
+    output: Option<(Buffer, Buffer)>,
+    words: Vec<u32>,
+    bins: Vec<Vec<u32>>,
+    textures: HashMap<usize, u32>,
+    cols: usize,
+    links: usize,
+    overflow: bool,
+}
+impl Gpu {
+    pub(super) fn new(warp: bool) -> Result<Self> {
+        let mut dev = Com::default();
+        let mut ctx = Com::default();
+        let mut shader = Com::default();
+        let mut code = Com::default();
+        let mut err = Com::default();
+        let src = include_bytes!("tiles.hlsl");
+        unsafe {
+            check(D3D11CreateDevice(
+                null_mut(),
+                if warp { 5 } else { 1 },
+                null_mut(),
+                0,
+                &0xb000,
+                1,
+                7,
+                &mut dev.0,
+                null_mut(),
+                &mut ctx.0,
+            ))?;
+            let hr = D3DCompile(
+                src.as_ptr(),
+                src.len(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                c"main".as_ptr(),
+                c"cs_5_0".as_ptr(),
+                0,
+                0,
+                &mut code.0,
+                &mut err.0,
+            );
+            if hr < 0 && !err.0.is_null() {
+                let p = call!(err, 3, unsafe extern "system" fn(Ptr) -> Ptr);
+                let len = call!(err, 4, unsafe extern "system" fn(Ptr) -> usize);
+                return Err(
+                    String::from_utf8_lossy(std::slice::from_raw_parts(p.cast(), len)).into_owned(),
+                );
+            }
+            check(hr)?;
+            let ptr = call!(code, 3, unsafe extern "system" fn(Ptr) -> Ptr);
+            let len = call!(code, 4, unsafe extern "system" fn(Ptr) -> usize);
+            check(call!(
+                dev,
+                18,
+                unsafe extern "system" fn(Ptr, Ptr, usize, Ptr, *mut Ptr) -> i32,
+                ptr,
+                len,
+                null_mut(),
+                &mut shader.0
+            ))?;
+        }
+        Ok(Self {
+            dev,
+            ctx,
+            shader,
+            input: None,
+            output: None,
+            words: vec![],
+            bins: vec![],
+            textures: HashMap::new(),
+            cols: 0,
+            links: 0,
+            overflow: false,
+        })
+    }
+    pub(super) fn begin(&mut self, w: usize, h: usize, inv: f32) {
+        self.cols = w.div_ceil(16);
+        self.bins.resize_with(self.cols * h.div_ceil(16), Vec::new);
+        for b in &mut self.bins {
+            b.clear();
+        }
+        self.words.clear();
+        self.words.extend([w as u32, h as u32, inv.to_bits(), 0]);
+        self.words.resize(5 + h + self.bins.len(), 0);
+        self.textures.clear();
+        self.links = 0;
+        self.overflow = false;
+    }
+    pub(super) fn triangle(
+        &mut self,
+        [a, b, c]: Tri,
+        mat: &Material,
+        light: u32,
+        xs: Range<usize>,
+        ys: Range<usize>,
+    ) {
+        if ys.is_empty() || self.overflow {
+            return;
+        }
+        let (u, v, r, s) = (b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]);
+        let inv = (u * s - v * r).recip();
+        let mut tex = [0; 3];
+        if let Some(t) = mat.texture {
+            let key = t.rgb.as_ptr() as usize;
+            if !self.textures.contains_key(&key) && self.words.len() + t.rgb.len() > 16_777_216 {
+                self.overflow = true;
+                return;
+            }
+            let addr = self.textures.entry(key).or_insert_with(|| {
+                let addr = self.words.len() as u32;
+                self.words.extend_from_slice(&t.rgb);
+                addr
+            });
+            tex = [*addr, t.w as u32, t.h as u32];
+        }
+        let addr = self.words.len() as u32;
+        self.words.extend(a.map(f32::to_bits));
+        self.words.extend(
+            [
+                s * inv,
+                -r * inv,
+                b[2] - a[2],
+                b[3] - a[3],
+                b[4] - a[4],
+                -v * inv,
+                u * inv,
+                c[2] - a[2],
+                c[3] - a[3],
+                c[4] - a[4],
+            ]
+            .map(f32::to_bits),
+        );
+        self.words.extend([
+            mat.color,
+            tex[0],
+            tex[1],
+            tex[2],
+            mat.texture.and(mat.tint).unwrap_or(0xffffff),
+            light,
+            mat.id,
+        ]);
+        for y in ys.start / 16..ys.end.div_ceil(16) {
+            for x in xs.start / 16..xs.end.div_ceil(16) {
+                let bin = &mut self.bins[y * self.cols + x];
+                if bin.len() >= 1024 || self.links >= 1_500_000 || self.words.len() > 24_000_000 {
+                    self.overflow = true;
+                    return;
+                }
+                bin.push(addr);
+                self.links += 1;
+            }
+        }
+    }
+    pub(super) fn finish(&mut self, rgb: &mut [u32], ids: &mut [u32], depth: &[f32]) -> Result<()> {
+        let w = self.words[0] as usize;
+        let h = self.words[1] as usize;
+        if self.overflow || w == 0 || h == 0 || w * h > 12_000_000 {
+            return Err("GPU preview frame budget exceeded".into());
+        }
+        assert_eq!(rgb.len(), w * h);
+        assert_eq!(ids.len(), w * h);
+        // The ground plane has constant depth across each row.
+        for y in 0..h {
+            self.words[4 + y] = depth[y * w].to_bits();
+        }
+        for (i, b) in self.bins.iter().enumerate() {
+            self.words[4 + h + i] = self.words.len() as u32;
+            self.words.extend_from_slice(b);
+        }
+        self.words[4 + h + self.bins.len()] = self.words.len() as u32;
+        let n = w * h * 2;
+        if self
+            .input
+            .as_ref()
+            .is_none_or(|b| b.words < self.words.len())
+        {
+            self.input = Some(Buffer::create(
+                &self.dev,
+                self.words.len().next_multiple_of(65536),
+                8,
+            )?);
+        }
+        if self.output.as_ref().is_none_or(|(b, _)| b.words != n) {
+            self.output = Some((
+                Buffer::create(&self.dev, n, 128)?,
+                Buffer::create(&self.dev, n, 0)?,
+            ));
+        }
+        let src = self.input.as_ref().unwrap();
+        let (out, stage) = self.output.as_ref().unwrap();
+        let ctx = &self.ctx;
+        // Mapped ranges are bounded by the allocations above. Unmap before reuse.
+        unsafe {
+            let ptr = src.map(ctx, 4)?;
+            std::ptr::copy_nonoverlapping(self.words.as_ptr(), ptr, self.words.len());
+            src.unmap(ctx);
+            call!(
+                ctx,
+                67,
+                unsafe extern "system" fn(Ptr, u32, u32, *const Ptr),
+                0,
+                1,
+                &src.view.0
+            );
+            call!(
+                ctx,
+                68,
+                unsafe extern "system" fn(Ptr, u32, u32, *const Ptr, *const u32),
+                0,
+                1,
+                &out.view.0,
+                null()
+            );
+            call!(
+                ctx,
+                69,
+                unsafe extern "system" fn(Ptr, Ptr, Ptr, u32),
+                self.shader.0,
+                null_mut(),
+                0
+            );
+            call!(
+                ctx,
+                41,
+                unsafe extern "system" fn(Ptr, u32, u32, u32),
+                self.cols as u32,
+                h.div_ceil(16) as u32,
+                1
+            );
+            call!(ctx, 110, unsafe extern "system" fn(Ptr));
+            call!(
+                ctx,
+                47,
+                unsafe extern "system" fn(Ptr, Ptr, Ptr),
+                stage.raw.0,
+                out.raw.0
+            );
+            let pairs = std::slice::from_raw_parts(stage.map(ctx, 1)?, n);
+            for ((pixel, id), pair) in rgb.iter_mut().zip(ids).zip(pairs.as_chunks::<2>().0) {
+                if pair[0] != 0 {
+                    *pixel = pair[0] & 0xffffff;
+                    *id = pair[1];
+                }
+            }
+            stage.unmap(ctx);
+        }
+        Ok(())
+    }
+}
