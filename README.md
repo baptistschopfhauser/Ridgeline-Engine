@@ -1,71 +1,82 @@
-# Ridgeline Engine 0.8.1 RC1
+# Ridgeline Engine
 
-See [CHECKPOINT.md](CHECKPOINT.md) for native builds, the new controls and outstanding platform checks.
+A native 3D game engine and scene editor written in Rust. Build a scene, fly through it, and press **F5** to play it without leaving the editor.
 
-## OpenWorld Studio 0.8 compatibility
+**0.8.1 RC1** · Windows tested · Linux/X11 validation pending · CPU rendering
 
-### Bildrate
+![Ridgeline Studio with City Run open, the rotation tool active and the asset browser below the viewport](docs/editor.png)
 
-Stats öffnet die Live-Messung mit kontinuierlicher Neuberechnung. Uncapped ist voreingestellt. Ein Klick wechselt zwischen 144, 120, 60 FPS und Uncapped. Ohne Stats wird im ruhenden Editor die letzte Ansicht wiederverwendet und die Oberfläche seltener gezeichnet. CPU misst die 3D-Berechnung einschließlich Skalierung. FPS zählt gezeichnete Fensterbilder. Die Simulation bleibt bei 60 Hz und interpoliert Fahrzeug und Kamera für die Anzeige.
+[Quick start](#quick-start) · [Editor controls](#editor-controls) · [German guide](docs/guide-de.md) · [Roadmap](DEVELOPMENT_PLAN.md) · [Backlog](DEVELOPMENT_BACKLOG.csv)
 
-### Im Editor spielen
+## Quick start
 
-Play oder F5 startet die aktuelle Szene am eingestellten Startpunkt. Play Here oder Umschalt+F5 nimmt die X/Z-Position der Kamera und ihre Blickrichtung. Das Fahrzeug startet auf Bodenhöhe. WASD steuert das Spiel. Mit Leertaste pausieren, Step für einen Simulationsschritt, R für Neustart und Esc oder F5 für die Rückkehr zum Editor. Änderungen aus dem Testlauf werden verworfen. Der Spielzoom ist unabhängig vom Editor.
+Install stable Rust with Cargo and a native linker. Windows builds use the MSVC C++ build tools and Windows SDK. On Debian or Ubuntu, install `build-essential` and `libx11-dev` and use an X11 or XWayland session.
 
-Levels → City Run lädt eine Strecke mit 260 Objekten und 40 Sammelwürfeln. Strg+Z kehrt zur vorherigen Szene zurück. Die Renderauflösung startet im Auto-Modus bei 100 Prozent und sinkt nach sechs Renderzeiten über 12 ms schrittweise. Für feste Auflösung unter Stats auf Auto klicken. Mit cargo test --release measure_editor -- --ignored --nocapture lassen sich die CPU-Zeiten ohne Fensterausgabe messen.
+Clone this repository in GitHub Desktop, then choose **Repository → Open in Terminal** and run
 
+```sh
+cargo run --release --locked
+```
 
-Die perspektivische Editorkamera bleibt mindestens 1,2 Einheiten über dem Boden. Die Straße wird bis zum Horizont berechnet.
+The first build downloads the locked dependencies. The executable retains the name `openworld-engine` for compatibility with OpenWorld Studio projects.
 
-### Freie Kamera im Editor
+### Try City Run
 
-Halte im Szenenfenster die rechte Maustaste und bewege die Maus zum Umschauen. W/S fliegt in Blickrichtung vor und zurück, A/D seitlich, E nach oben und Q nach unten. Umschalt verdreifacht das Tempo. Das Mausrad regelt die Grundgeschwindigkeit. Loslassen beendet den Flug. Dann sind Q/W/E wieder die Objektwerkzeuge. F rahmt die Auswahl ein.
+1. Open **Levels → City Run** to load the 260-object sample. Save any existing work first.
+2. Select a building in the Outliner and press **F** to frame it. Drag the colored handles to edit it.
+3. Press **F5** to drive. Use **WASD** and collect the 40 gold cubes.
+4. Press **Esc** to return to the scene. The simulation runs on a copy.
 
-Strg + 1, 2 oder 3 speichert eine Ansicht für die aktuelle Sitzung. Die Ziffer allein ruft sie ab. Die Kamera ändert weder die Szene noch den Spielstartpunkt.
+## Editor controls
 
-
-Nativer Rust-Editor mit wiederverwendbarer Engine, CPU-Renderer und eigenständigem Player. Unter Windows startet OpenWorld-Studio.exe direkt. Wähle einen beschreibbaren Ordner. Ohne gespeicherte Szene öffnet sich nach dem Laden der Starter-Dateien die Demo. Eigene Projekte kannst du mit dem Parameter `--project "Ordner"` getrennt halten.
-
-## Einstieg
-
-1. Unter Levels öffnet Demo track die Beispielszene. Blank erzeugt eine leere Szene mit freier Kamera. Öffnen lässt sich mit Undo zurücknehmen.
-2. F5 startet Play. In der Demo sammelst du mit W die vier goldenen Objekte. A und D lenken, S bremst. Leertaste pausiert, R startet neu und Esc beendet die Probe. Im exportierten Player schließt Esc das Fenster.
-3. Im Editor bewegen IJKL die Kamera, U/O drehen sie und das Mausrad zoomt. F zentriert die Auswahl. Unten links im Bild wechselst du zwischen Perspektive und Orthografie.
-4. Q aktiviert Verschieben, W Skalieren, E Drehen. Ziehe am Objekt oder an einem farbigen Achsengriff. Die Pfeiltasten bearbeiten die Auswahl, Umschalt mit hoch oder runter die dritte Achse. R setzt nur den aktiven Transformationsbereich zurück (Position zur Weltmitte auf Bodenhöhe, Größe auf Importmaß oder Drehung auf null). Strg+Z macht dies rückgängig. Q zeigt Pfeile, W quadratische Griffe und E Drehringe. Bei Q bewegst du das Objekt mit Umschalt beim freien Ziehen in der Höhe. Beim Ziehen am Ring rastet E mit Umschalt alle 15 Grad ein. Unter Transform kannst du Werte anklicken und mit Enter bestätigen. Step schaltet zwischen 0,1, 0,5 und 1 um. Strg+D dupliziert, Entf löscht, Strg+Z und Strg+Y machen Änderungen rückgängig oder wiederholen sie.
-5. Unter Game wählst du den Spielmodus, setzt den Startpunkt aus der Kameraposition und weist Statik, Drehung, Schweben oder Sammelverhalten zu. Play arbeitet auf einer Kopie der Szene.
-6. Strg+S speichert in project-data/scene.json. Unter Levels erzeugt Save copy as mit Enter eine benannte Kopie. Drei automatische Sicherungen rotieren bei Änderungen im aktiven Editor etwa einmal pro Minute. Szenenkopien verweisen auf Assets im selben Projekt.
-
-## Content Browser
-
-Windows unterstützt Import, Strg+I und das Ablegen von Dateien aus dem Explorer. Auf beiden Systemen kannst du Dateien unter project-data/assets ablegen. Refresh oder Strg+R liest sie neu ein. Der Editor prüft Änderungen auch im Hintergrund. Klicke eine Modellkarte zum Platzieren und eine Textur zum Zuweisen an die Auswahl an. Rechtsklick öffnet Vorschau, Modellaustausch, Ordnerfilter und Verwendungsnachweis. Leere die Suche mit Klick ins Suchfeld und Esc.
-
-Unter Material lassen sich ein sechsstelliger RGB-Hexwert, UV-Wiederholungen und Boxkollision einstellen. Issues zeigt Importfehler und fehlende Referenzen. Relink übernimmt für geänderte Inhalte mit gleichem Pfad die neue ID. Prüfe danach die Szene und speichere sie. Undo stellt die frühere ID wieder her, die ursprüngliche Datei musst du separat aufbewahren.
-
-| Format | Umfang |
+| Input | Action |
 | --- | --- |
-| OBJ | Statische Geometrie, UVs und relative Indizes. Materialien separat zuweisen |
-| FBX | Erste statische Geometrie, ASCII- und Binär-Arrays inklusive zlib, einfache UV-Zuordnungen |
-| GLB 2.0 | Erstes Mesh, Dreiecke mit Float-Positionen und optionalen Float-UVs, erste eingebettete PNG- oder JPEG-Basistextur |
-| STL | ASCII und binär |
-| PNG | 8 Bit pro Kanal ohne Interlacing |
-| JPG, JPEG | Baseline mit einem Scan, Grau oder YCbCr |
-| BMP, TGA | 24 oder 32 Bit, BMP unkomprimiert, TGA auch RLE |
+| Hold right mouse + move mouse | Look around |
+| Hold right mouse + WASD | Fly through the scene |
+| Q / E during flight | Descend / ascend |
+| Shift / wheel during flight | Boost / adjust speed |
+| Q / W / E outside flight | Move / scale / rotate |
+| Ctrl + P | Search commands and scene objects |
+| F11 | Expand the viewport or restore the panels |
+| Ctrl + 1–3 / 1–3 | Save / recall a camera position for this session |
+| F5 / Shift + F5 | Play from spawn / play from the camera position |
+| Space / R / Esc during play | Pause / restart / stop |
+| Ctrl + S / Ctrl + Z / Ctrl + Y | Save / undo / redo |
 
-Der Import normalisiert die längste Modellseite auf fünf Einheiten. Ein Objekt verwendet ein Material. Skelette, Animationen, externe GLB-Ressourcen, vollständige FBX-Szenenhierarchien und komplexe Shader fehlen. Polygone werden als Dreiecksfächer verarbeitet. Trianguliere konkave Flächen vor dem Export. Die Grenzen liegen bei 32 MiB pro Datei, 200.000 Dreiecken pro Modell, 4096 × 4096 Pixeln und 2.000 Szenenobjekten. Der Browser erfasst bis zu 1.024 unterstützte Dateien und rund 256 MiB dekodierte Daten.
+Drag the Outliner or Content Browser divider to resize it. Search for **Reset panel sizes** in the command palette to restore the defaults.
 
-## Leistung und Export
+## Projects and builds
 
-Stats zeigt die Bildrate des Fensters und die CPU-Zeit der letzten Neuberechnung. Der Profiler erfasst bis zu 90 Neuberechnungen. Scale schaltet zwischen 100, 75, 50 Prozent und Auto um. Unveränderte Ansichten werden wiederverwendet. Sehr kleine oder aufwendige Modelle können als Quader erscheinen. Bei erschöpftem Rasterbudget können Dreiecke fehlen. Die Beleuchtung ist vereinfacht, die Schatten sind angenäherte Bodenflächen.
+Keep each game in its own directory. To open a separate project, validate its saved scene, or package a standalone player, run the corresponding command from the repository root.
 
-Build exportiert die aktuelle Szene in einen neuen Ordner Builds/Player-... mit Programm, player.mode und den benötigten Dateien. Gib immer den gesamten Ordner weiter. Ein Build läuft auf der Plattform, auf der er erstellt wurde. Der Player verwendet dieselbe native Binärdatei im Spielmodus.
+```sh
+cargo run --release --locked -- --project ../MyGame
+cargo run --release --locked -- --project ../MyGame --validate
+cargo run --release --locked -- --project ../MyGame --build
+```
 
-## Aus dem Quellpaket bauen
+Save the scene before validating or building. The player and its referenced assets go under `MyGame/Builds/`. Keep the whole player folder together. Use `--build-demo` instead of `--build` to package the starter scene.
 
-Benötigt werden aktuelles stabiles Rust mit Cargo und ein Systemlinker. Das ZIP enthält die Rust-Abhängigkeiten im Ordner vendor. Die Datei .cargo/config.toml muss beim Entpacken erhalten bleiben. Im entpackten Hauptordner ausführen.
+**Back up your game separately.** Git excludes local project data, generated builds, and recovery archives. The repository contains engine source, tests, and starter asset generators.
 
-    cargo test --release --frozen
-    cargo build --release --frozen
+## Development
 
-Windows x64 benötigt die MSVC-Buildtools. Starte target/release/openworld-engine.exe. Unter Linux brauchst du X11 oder XWayland und die Entwicklungsbibliothek libX11, auf Debian/Ubuntu etwa über `sudo apt install build-essential libx11-dev`. Starte `./target/release/openworld-engine`. Der Linux-Start wurde auf dem Windows-Entwicklungsrechner nicht verifiziert.
+```sh
+cargo fetch --locked
+cargo fmt --all -- --check
+cargo clippy --all-targets --frozen -- -D warnings
+cargo test --release --frozen
+cargo build --release --frozen
+```
 
-Weitere Startoptionen sind --import DATEIEN, --validate für gespeicherte Szenen, --build, --build-demo und --smoke für einen kurzen Fensterstart. Stelle bei Bedarf --project ORDNER voran. Die Engine-API steht im Rust-Crate openworld_engine zur Verfügung. Ein ausführbares Beispiel steht am Anfang von src/lib.rs.
+The [native checks](.github/workflows/native.yml) also exercise editor startup, scene validation, benchmarks, and the exported player. See [the checkpoint report](CHECKPOINT.md) for the Python test driver and [baseline recovery](BASELINE.md) for offline builds.
+
+## Roadmap
+
+| Milestone | Scope | Status |
+| --- | --- | --- |
+| 0.8.1 | Native checks, regression fixtures, profiling | Release candidate |
+| 0.9 | GPU viewport and player using wgpu, DX12 and Vulkan | CPU interface in place |
+| 0.10 | Dockable workspace, multiple scenes and viewports | Early editor tools available |
+
+The current renderer runs on the CPU. The GPU backend and full docking system are planned. [Windows benchmark results](benchmarks/windows-rc1.txt) measure rendering time separately from window presentation.
