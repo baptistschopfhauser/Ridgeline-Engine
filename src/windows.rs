@@ -198,6 +198,10 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 let mut r = RECT::default();
                 GetClientRect(hwnd, &mut r);
                 let (w, h) = (r.right, r.bottom);
+                if w <= 0 || h <= 0 || IsIconic(hwnd) != 0 {
+                    EndPaint(hwnd, &ps);
+                    return 0;
+                }
                 let mem = CreateCompatibleDC(dc);
                 let bmp = BACK.with_borrow_mut(|b| {
                     if b.0.is_null() || (b.1, b.2) != (w, h) {
@@ -235,7 +239,49 @@ pub(super) fn run() {
 }
 
 fn run_window() {
-    match initial_scene() {
+    let mut scene = initial_scene();
+    if scene.is_err()
+        && !cfg!(test)
+        && !launch::smoke()
+        && !Path::new("player.mode").exists()
+        && load("project-data/scene.json.bak").is_ok()
+    {
+        let choice = unsafe {
+            MessageBoxW(
+                null_mut(),
+                w!(
+                    "Szene fehlt oder ist unlesbar. Letzte Sicherung wiederherstellen? Eine defekte Datei bleibt als .damaged erhalten."
+                ),
+                w!("Ridgeline Engine"),
+                MB_YESNO | MB_DEFBUTTON2,
+            )
+        };
+        if choice != IDYES {
+            return;
+        }
+        scene = recovery::restore(PATH);
+        if scene.is_err() {
+            unsafe {
+                MessageBoxW(
+                    null_mut(),
+                    w!(
+                        "Wiederherstellung fehlgeschlagen. Bitte Schreibrechte und Speicherplatz pruefen."
+                    ),
+                    w!("Ridgeline Engine"),
+                    MB_ICONERROR,
+                );
+            }
+            return;
+        }
+    }
+    if launch::smoke()
+        && scene.as_ref().is_err_and(|e| {
+            e.kind() != io::ErrorKind::NotFound || Path::new("player.mode").exists()
+        })
+    {
+        std::process::exit(1);
+    }
+    match scene {
         Ok(s) => APP.with_borrow_mut(|app| {
             app.scene = s;
             if app.standalone {
@@ -284,6 +330,30 @@ fn run_window() {
         assert!(!hwnd.is_null());
         if cfg!(test) || launch::smoke() {
             SendMessageW(hwnd, WM_PAINT, 0, 0);
+            if std::env::var_os("RIDGELINE_WINDOW_CHECK").is_some() && !cfg!(test) {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                for (width, height) in [(1280, 800), (960, 600), (1440, 900)] {
+                    assert_ne!(
+                        SetWindowPos(
+                            hwnd,
+                            null_mut(),
+                            0,
+                            0,
+                            width,
+                            height,
+                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+                        ),
+                        0
+                    );
+                    SendMessageW(hwnd, WM_PAINT, 0, 0);
+                    assert!(APP.with_borrow(|a| !a.frame.rgb.is_empty()));
+                }
+                ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+                assert_ne!(IsIconic(hwnd), 0);
+                SendMessageW(hwnd, WM_PAINT, 0, 0);
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                assert_eq!(IsIconic(hwnd), 0);
+            }
             SendMessageW(hwnd, WM_KEYDOWN, 116, 0);
             SendMessageW(hwnd, WM_PAINT, 0, 0);
             assert!(APP.with_borrow(|a| a.runtime.is_some() && !a.frame.rgb.is_empty()));

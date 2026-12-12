@@ -69,6 +69,10 @@ pub fn start() -> io::Result<bool> {
         }
         return Ok(false);
     }
+    if flag == "--recover" {
+        recovery::restore(PATH)?;
+        return Ok(false);
+    }
     if flag == "--validate" {
         let lib = Library::scan(Path::new(assets::ROOT));
         let s = load(PATH)?;
@@ -83,7 +87,7 @@ pub fn start() -> io::Result<bool> {
         return Ok(true);
     }
     Err(io::Error::other(
-        "Expected --project DIR, --validate, --import FILE..., --build or --build-demo",
+        "Expected --project DIR, --recover, --validate, --import FILE..., --build or --build-demo",
     ))
 }
 pub fn smoke() -> bool {

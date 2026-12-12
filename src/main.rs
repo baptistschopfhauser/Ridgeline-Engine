@@ -20,6 +20,7 @@ mod performance;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod platform;
+mod recovery;
 #[cfg(test)]
 mod soak;
 mod ui;
@@ -150,9 +151,7 @@ fn load(path: &str) -> io::Result<Scene> {
 fn save(s: &Scene, path: &str) -> io::Result<()> {
     s.validate()?;
     fs::create_dir_all(std::path::Path::new(path).parent().unwrap())?;
-    let tmp = format!("{path}.{}.tmp", std::process::id());
-    fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
-    fs::rename(tmp, path)
+    recovery::replace(path, &serde_json::to_vec_pretty(s)?)
 }
 #[derive(Clone, Copy)]
 enum Action {
@@ -776,7 +775,7 @@ impl Studio {
         let old = self.scene.clone();
         match a {
             Save => {
-                self.status = match save(&self.scene, PATH) {
+                self.status = match recovery::save_project(&self.scene, PATH) {
                     Ok(()) => {
                         self.dirty = false;
                         self.levels.pending = false;

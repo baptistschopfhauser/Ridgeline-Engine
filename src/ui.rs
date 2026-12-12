@@ -245,7 +245,7 @@ impl Studio {
         g.block(0, 0, w, 51, PANEL);
         g.cube(16, 18, ACCENT);
         g.text(41, 17, TEXT, "RIDGELINE");
-        g.text(124, 17, DIM, "0.9 P3");
+        g.text(124, 17, DIM, "0.9.0");
         g.block(176, 12, 1, 27, 0x353942);
         g.block(0, 49, w, 2, BASE);
         if w > 1260 {

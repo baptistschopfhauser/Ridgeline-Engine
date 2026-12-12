@@ -2,13 +2,17 @@
 
 A native 3D game engine and scene editor written in Rust. Build a scene, fly through it, and press **F5** to play it without leaving the editor.
 
-**0.9 Preview 3** | Windows CPU and experimental Direct3D 11 | Linux CPU validation pending
+**[0.9.0 Windows Stable](RELEASE.md)** | Windows CPU and experimental Direct3D 11 | Linux CPU validation pending
 
 ![Ridgeline Studio with City Run open, the rotation tool active and the asset browser below the viewport](docs/editor.png)
 
 [Quick start](#quick-start) · [Editor controls](#editor-controls) · [German guide](docs/guide-de.md) · [Roadmap](DEVELOPMENT_PLAN.md) · [Backlog](DEVELOPMENT_BACKLOG.csv)
 
 ## Quick start
+
+For the Windows package, extract the ZIP to a writable folder and launch `Ridgeline-0.9.0.exe`. New projects start on CPU. Existing projects keep their renderer preference. Use `--cpu` to override it. See [save recovery and release scope](RELEASE.md).
+
+### Build from source
 
 Install stable Rust with Cargo and a native linker. Windows builds use the MSVC C++ build tools and Windows SDK. On Debian or Ubuntu, install `build-essential` and `libx11-dev` and use an X11 or XWayland session.
 
@@ -76,7 +80,7 @@ The [native checks](.github/workflows/native.yml) also exercise editor startup, 
 | Milestone | Scope | Status |
 | --- | --- | --- |
 | 0.8.1 | Native checks, regression fixtures, profiling | Release candidate |
-| 0.9 | GPU viewport and player using wgpu, DX12 and Vulkan | Windows D3D11 preview available |
+| 0.9 | GPU viewport and player using wgpu, DX12 and Vulkan | CPU stable on Windows, D3D11 experimental |
 | 0.10 | Dockable workspace, multiple scenes and viewports | Early editor tools available |
 
 Press **F8** on Windows to switch between CPU and GPU in the editor or player. The editor remembers your choice per project. Use **F5** to play and **Esc** to stop. See [preview measurements and limitations](PREVIEW.md).

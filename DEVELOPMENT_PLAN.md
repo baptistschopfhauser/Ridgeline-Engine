@@ -1,14 +1,14 @@
 # Ridgeline Engine development plan
 
-**12 December 2026 | 0.9 Preview 3 | Native Rust | Windows and Linux**
+**12 December 2026 | 0.9.0 Windows Stable | Native Rust | Windows and Linux**
 
 **Next action (0.8.1-2)** — Check [Native checks](https://github.com/baptistschopfhauser/Ridgeline-Engine/actions/workflows/native.yml) on the same commit for Windows and Ubuntu. If there is no run, dispatch the workflow on main. Record the run URL and download both reports.
 
 [Backlog](DEVELOPMENT_BACKLOG.csv) · [Test instructions](CHECKPOINT.md) · [Recovery](BASELINE.md) · [CPU measurements](benchmarks/windows-rc1.txt)
 
-## [0.9 Preview 3](PREVIEW.md)
+## [0.9.0 Windows Stable](RELEASE.md)
 
-Windows now has an optional Direct3D 11 compute path. The earlier reliability gate remains open.
+The Windows CPU editor and exported player have a separate stable build. D3D11 remains experimental. The cross-platform reliability and GPU reviews remain open.
 
 ## 0.8.1 checklist at a glance
 
@@ -143,6 +143,9 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [ ] Test shader caching, hot reload, GPU timing and recovery after device loss.
 
 - [ ] **0.9-G** Release review. Demo and City Run run in editor and player on both backends. Compare screenshots and picks at three scales. Exercise resize, minimize, device failure and CPU fallback.
+
+  - [x] Windows CPU build checked with a copied project, save recovery, player export, resize, minimize and automated F5/Esc window messages.
+  - [ ] Repeat on Linux and verify GPU presentation and real driver resets before cross-platform approval.
 
 ### 0.10 · Native editor workspace
 
