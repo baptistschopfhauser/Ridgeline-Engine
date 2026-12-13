@@ -516,6 +516,11 @@ impl Frame {
             );
         }
         if let Some(d) = drive {
+            if let Some(r) = &d.rider
+                && !r.driving
+            {
+                self.contact(&cam, r.pos, [0.75, 1.8, 0.52], r.facing);
+            }
             for tile in &d.tiles {
                 for b in &tile.buildings {
                     self.contact(&cam, b.position, b.size, 0.)
@@ -605,7 +610,9 @@ impl Frame {
         }
         self.graph_cache = cache;
         if scene.game.bay {
-            self.city(&cam, drive);
+            let preview = (scene.game.courier && drive.is_none())
+                .then(|| crate::courier::Rider::preview(scene.game.spawn));
+            self.city(&cam, drive.or(preview.as_ref()));
         } else if let Some(d) = drive {
             let solid = |color| Material {
                 texture: None,

@@ -13,6 +13,8 @@ pub enum Behavior {
 #[derive(Clone, Copy, Debug, PartialEq, Default, Deserialize, Serialize)]
 pub struct Game {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub courier: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sun_shadows: bool,
     #[serde(default)]
     pub bay: bool,
@@ -75,6 +77,9 @@ impl Runtime {
             d.position = [x, 0.55, z];
             d.yaw = yaw;
             d.update_tiles();
+            if source.game.courier {
+                d.rider = Some(crate::courier::Rider::new(&d));
+            }
             Some(d)
         };
         let mut total = 0;
@@ -185,7 +190,15 @@ impl Runtime {
             self.index = super::collision::Index::new(&self.scene);
         }
         let pos = if let Some(car) = &mut self.car {
-            car.step_indexed(controls, &self.scene, Some(&self.index));
+            if let Some(mut rider) = car.rider.take() {
+                if rider.driving {
+                    car.step_indexed(controls, &self.scene, Some(&self.index));
+                }
+                rider.tick(car, &self.scene, controls, orbit);
+                car.rider = Some(rider);
+            } else {
+                car.step_indexed(controls, &self.scene, Some(&self.index));
+            }
             car.position
         } else {
             self.yaw = (self.yaw + orbit * STEP * 1.7).rem_euclid(std::f64::consts::TAU);
@@ -230,8 +243,21 @@ impl Runtime {
             }
         }
     }
+    pub fn interact(&mut self) {
+        if !self.paused
+            && let Some(car) = &mut self.car
+        {
+            car.interact(&self.scene);
+        }
+    }
     pub fn recover(&mut self) {
         if let Some(d) = &mut self.car {
+            if let Some(r) = &mut d.rider {
+                r.yaw = if r.driving { d.yaw } else { r.facing };
+                r.pitch = 0.18;
+                r.zoom = 1.;
+                return;
+            }
             d.recover_bay();
             self.previous = None;
         }

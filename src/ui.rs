@@ -92,6 +92,7 @@ impl Studio {
         {
             let start = Instant::now();
             let mut pose = None;
+            let mut street_pitch = None;
             let mut view = if let Some(rt) = &self.runtime {
                 let (pos, angle) = rt.display_pose(self.acc / openworld_engine::STEP);
                 let zoom = if rt.car.is_some() {
@@ -100,7 +101,12 @@ impl Studio {
                 } else {
                     self.play_zoom
                 };
-                if rt.scene().game.bay && rt.car.is_some() {
+                if let Some(r) = rt.street() {
+                    let (target, yaw, pitch, distance) =
+                        r.camera(rt.car.as_ref().unwrap(), rt.scene());
+                    street_pitch = Some(pitch);
+                    (target, yaw, dim.1 as f64 * 1.25 / distance)
+                } else if rt.scene().game.bay && rt.car.is_some() {
                     let (sn, cs) = angle.sin_cos();
                     (
                         [pos[0] + sn * 2.25, 1.55, pos[2] - cs * 2.25],
@@ -124,7 +130,9 @@ impl Studio {
                         target: view.0,
                         yaw: view.1,
                         zoom: view.2,
-                        pitch: if play && pose.is_some() && self.scene.game.bay {
+                        pitch: if street_pitch.is_some() {
+                            street_pitch
+                        } else if play && pose.is_some() && self.scene.game.bay {
                             Some(0.185)
                         } else {
                             (!play).then_some(self.fly.pitch)
@@ -198,6 +206,122 @@ impl Studio {
             return;
         }
         if let Some(rt) = &self.runtime
+            && let Some(r) = rt.street()
+        {
+            if !r.hud && self.standalone && !rt.paused {
+                return;
+            }
+            let car = rt.car.as_ref().unwrap();
+            let y = if self.standalone { 20 } else { 65 };
+            let mint = 0x63ffe1;
+            let dark = 0x101829;
+            let gold = 0xffce68;
+            let [tx, tz] = r.target();
+            let [x, _, z] = r.pos;
+            let dist = (tx - x).hypot(tz - z);
+            let angle = (tx - x).atan2(z - tz) - r.yaw;
+            let dir = if angle.cos() < -0.65 {
+                "BEHIND"
+            } else if angle.sin() > 0.2 {
+                "RIGHT"
+            } else if angle.sin() < -0.2 {
+                "LEFT"
+            } else {
+                "AHEAD"
+            };
+            g.soft(18, y, 290, 98, dark);
+            g.block(18, y, 4, 98, mint);
+            g.text(34, y + 10, mint, "NEON COURIER    /    MERIDIAN BAY");
+            g.text(
+                34,
+                y + 36,
+                TEXT,
+                &format!(
+                    "{}   /   {:.0} m   {}",
+                    if r.stop == 0 {
+                        "Collect parcel"
+                    } else {
+                        "Delivery on foot"
+                    },
+                    dist,
+                    dir
+                ),
+            );
+            g.text(
+                34,
+                y + 64,
+                gold,
+                &format!(
+                    "$ {}     {} deliveries    {:02}:{:02}",
+                    r.stop.saturating_sub(1) * 250,
+                    r.stop.saturating_sub(1),
+                    r.clock as u32 / 60,
+                    r.clock as u32 % 60
+                ),
+            );
+            if w > 560 {
+                let mx = w - 100;
+                let my = y + 77;
+                g.soft(mx - 77, my - 77, 154, 154, dark);
+                let map_scale = if r.driving { 1. } else { 3. };
+                for j in -2..=2 {
+                    let dx = (((x / 64.).round() * 64. + j as f64 * 64. - x) * map_scale) as i32;
+                    let dz = (((z / 64.).round() * 64. + j as f64 * 64. - z) * map_scale) as i32;
+                    if dx.abs() < 69 {
+                        g.block(mx + dx - 5, my - 72, 10, 144, 0x35435b);
+                    }
+                    if dz.abs() < 69 {
+                        g.block(mx - 72, my + dz - 5, 144, 10, 0x35435b);
+                    }
+                }
+                for (a, b, col) in [(tx, tz, mint), (car.position[0], car.position[2], 0xff7048)] {
+                    let k = 67. / (a - x).abs().max((b - z).abs()).max(67. / map_scale);
+                    g.block(
+                        mx + ((a - x) * k) as i32 - 4,
+                        my + ((b - z) * k) as i32 - 4,
+                        9,
+                        9,
+                        col,
+                    );
+                }
+                g.block(mx - 3, my - 3, 7, 7, TEXT);
+                g.block(
+                    mx + (r.yaw.sin() * 10.) as i32 - 2,
+                    my - (r.yaw.cos() * 10.) as i32 - 2,
+                    5,
+                    5,
+                    gold,
+                );
+                g.text(mx - 71, my + 81, TEXT, "NORTH UP   /   CITY");
+            }
+            let prompt = if rt.paused {
+                "Paused   /   Space to resume"
+            } else if r.ttl > 0. {
+                r.message
+            } else if r.driving {
+                "F   Exit when stopped"
+            } else if r.distance(car) < 3.6 {
+                "F   Enter coupe"
+            } else {
+                "Reach the mint beacon on foot"
+            };
+            let width = 344.min(w);
+            g.soft((w - width) / 2, h - 99, width, 32, dark);
+            g.text((w - width) / 2 + 15, h - 92, mint, prompt);
+            g.soft(16, h - 49, (w - 32).max(1), 33, dark);
+            let text = if r.driving {
+                format!(
+                    "{:03.0} km/h    WASD Drive    Shift Boost    E Drift    RMB Look    C Center    Space Pause    Esc Exit",
+                    car.speed.abs() * 3.6
+                )
+            } else {
+                "WASD Move    Shift Sprint    J Jump    F Car    RMB Look    Wheel Zoom    Q/E Orbit    C Center    H HUD    Space Pause    Esc Exit".into()
+            };
+            g.text(29, h - 42, TEXT, &text);
+            if self.standalone {
+                return;
+            }
+        } else if let Some(rt) = &self.runtime
             && let Some(car) = &rt.car
             && let Some(run) = &car.run
         {

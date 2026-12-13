@@ -58,6 +58,10 @@ pub fn start() -> io::Result<bool> {
         println!("{}", root.join(name).display());
         return Ok(false);
     }
+    if flag == "--build-courier" {
+        package::build(&openworld_engine::courier::scene(), &Library::default())?;
+        return Ok(false);
+    }
     if flag == "--build-bay" {
         package::build(&openworld_engine::bay::scene(), &Library::default())?;
         return Ok(false);

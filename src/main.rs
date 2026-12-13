@@ -134,6 +134,10 @@ impl Studio {
     }
     fn wheel(&mut self, x: i32, up: bool) {
         if self.runtime.is_some() {
+            if let Some(r) = self.runtime.as_mut().and_then(|rt| rt.street_mut()) {
+                r.zoom = (r.zoom * if up { 0.9 } else { 1.1 }).clamp(0.7, 1.8);
+                return;
+            }
             self.play_zoom = (self.play_zoom * if up { 1.15 } else { 1. / 1.15 }).clamp(8., 64.);
             self.repaint = true;
             return;
@@ -196,6 +200,7 @@ enum Action {
     LightingPage,
     Lab,
     Playground,
+    Courier,
     Bay,
     AxisView(u8),
     Orbit,
@@ -902,6 +907,17 @@ impl Studio {
                 self.catalog.resolve(&self.lib, &self.scene);
                 return;
             }
+            Courier => {
+                self.replace_scene(
+                    openworld_engine::courier::scene(),
+                    "Neon Courier  /  F5 to explore".into(),
+                );
+                self.center = [0., 1., -10.];
+                self.angle = 0.;
+                self.zoom = 21.;
+                self.catalog.resolve(&self.lib, &self.scene);
+                return;
+            }
             Bay => {
                 self.replace_scene(
                     openworld_engine::bay::scene(),
@@ -1547,6 +1563,13 @@ impl Studio {
         if let Some(d) = &mut self.runtime {
             if d.paused {
                 return;
+            }
+            if let Some(r) = d.street_mut() {
+                r.sprint = key(16) > 0.;
+                r.vertical = key(40) - key(38);
+                if key(74) > 0. && !r.driving && r.pos[1] == 0. {
+                    r.jump = 6.;
+                }
             }
             if let Some(car) = &mut d.car
                 && let Some(run) = &mut car.run

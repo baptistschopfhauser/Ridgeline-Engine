@@ -295,6 +295,15 @@ pub(super) fn run() {
                         }
                         match key {
                             112 if ctrl => app.open_commands(),
+                            102 if app.runtime.is_some() => {
+                                app.runtime.as_mut().unwrap().interact()
+                            }
+                            104 if app.standalone => {
+                                if let Some(r) = app.runtime.as_mut().and_then(|rt| rt.street_mut())
+                                {
+                                    r.hud = !r.hud;
+                                }
+                            }
                             32 if app.runtime.is_some() => app.act(Pause),
                             99 if app.runtime.is_some() => app.runtime.as_mut().unwrap().recover(),
                             114 if app.runtime.is_some() => app.act(Restart),
@@ -385,7 +394,11 @@ pub(super) fn run() {
                         (if k == 16 {
                             down(0xffe1) || down(0xffe2)
                         } else {
-                            down(k.to_ascii_lowercase() as Id)
+                            if (37..=40).contains(&k) {
+                                down(0xff51 + (k - 37) as Id)
+                            } else {
+                                down(k.to_ascii_lowercase() as Id)
+                            }
                         }) as u8 as f64
                     },
                     down(0xffe3) || down(0xffe4),

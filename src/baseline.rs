@@ -653,3 +653,25 @@ fn shadow_comparison() {
     a.act(Action::Undo);
     assert!(!a.scene.game.sun_shadows);
 }
+
+#[test]
+fn courier_editor_camera_and_restart() {
+    let mut a = Studio::new(Scene::default());
+    a.act(Action::Courier);
+    let original = a.scene.clone();
+    a.act(Action::Play);
+    a.perf.output = (960, 540);
+    a.right_press(320, 210);
+    a.look(450, 240);
+    a.wheel(250, true);
+    let r = a.runtime.as_ref().unwrap().street().unwrap();
+    assert!(r.yaw > 0.5 && r.pitch > 0.2 && r.zoom < 1.);
+    a.act(Action::Pause);
+    a.look(470, 270);
+    assert_eq!(a.runtime.as_ref().unwrap().street().unwrap().yaw, 0.65);
+    a.act(Action::Restart);
+    assert_eq!(a.runtime.as_ref().unwrap().street().unwrap().yaw, 0.);
+    a.act(Action::Play);
+    assert_eq!(a.scene, original);
+    assert!(a.fly.anchor.is_none());
+}

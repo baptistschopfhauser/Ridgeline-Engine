@@ -157,6 +157,12 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                         73 if ctrl && !app.standalone && app.runtime.is_none() => {
                             PostMessageW(hwnd, WM_APP, 0, 0);
                         }
+                        70 if app.runtime.is_some() => app.runtime.as_mut().unwrap().interact(),
+                        72 if app.standalone => {
+                            if let Some(r) = app.runtime.as_mut().and_then(|rt| rt.street_mut()) {
+                                r.hud = !r.hud;
+                            }
+                        }
                         32 if app.runtime.is_some() => app.act(Pause),
                         67 if app.runtime.is_some() => app.runtime.as_mut().unwrap().recover(),
                         82 if app.runtime.is_some() => app.act(Restart),
@@ -334,7 +340,11 @@ fn run_window() {
         let hwnd = CreateWindowExW(
             0,
             class,
-            w!("Ridgeline Engine   /   Studio"),
+            if APP.with_borrow(|a| a.standalone && a.scene.game.courier) {
+                w!("Neon Courier   /   Meridian Bay")
+            } else {
+                w!("Ridgeline Engine   /   Studio")
+            },
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -585,6 +595,18 @@ fn editor_snapshot() {
         app.act(Action::SceneTab(false));
         app.act(Action::Dock(0));
         assert_eq!(app.scene.objects.len(), 260);
+        app.act(Action::Courier);
+        app.act(Action::Play);
+        app.standalone = true;
+        app.draw(Canvas(dc), w, h);
+        GdiFlush();
+        fs::write(
+            "target/courier.bgra",
+            std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
+        )
+        .unwrap();
+        app.standalone = false;
+        app.act(Action::Play);
         app.act(Action::Bay);
         app.act(Action::Play);
         app.standalone = true;

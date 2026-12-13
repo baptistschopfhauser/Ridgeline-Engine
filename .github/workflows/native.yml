@@ -39,6 +39,7 @@ jobs:
             target/ci-player.zip
             target/ci-lab.zip
             target/ci-bay.zip
+            target/ci-courier.zip
             target/materials.bgra
   hardware:
     if: github.event_name == 'schedule' && vars.RIDGELINE_GPU_RUNNERS == 'enabled'

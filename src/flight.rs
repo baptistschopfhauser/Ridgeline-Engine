@@ -55,6 +55,13 @@ impl Studio {
         }
     }
     pub(super) fn right_press(&mut self, x: i32, y: i32) {
+        if self.runtime.as_ref().and_then(|rt| rt.street()).is_some()
+            && x >= self.left
+            && y >= self.top
+        {
+            self.fly.anchor = Some((x, y));
+            return;
+        }
         let (w, h) = self.perf.output;
         if self.runtime.is_none()
             && self.inspect.is_none()
@@ -90,6 +97,14 @@ impl Studio {
             return;
         }
         self.fly.anchor = Some((x, y));
+        if let Some(rt) = &mut self.runtime {
+            if !rt.paused
+                && let Some(r) = rt.street_mut()
+            {
+                r.look((x - a) as f64 * 0.005, (y - b) as f64 * 0.004);
+            }
+            return;
+        }
         let old = self.forward();
         let sensitivity = [0.004, 0.002, 0.006, 0.008][self.layout.sensitivity as usize % 4];
         self.angle += (x - a) as f64 * sensitivity;
@@ -148,7 +163,7 @@ impl Studio {
         self.repaint = true;
     }
     pub(super) fn view_key(&mut self, k: u32, ctrl: bool) -> bool {
-        if self.fly.anchor.is_some() {
+        if self.runtime.is_none() && self.fly.anchor.is_some() {
             if k == 27 {
                 self.fly.anchor = None;
             }

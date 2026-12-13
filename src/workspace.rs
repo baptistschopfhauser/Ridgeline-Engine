@@ -190,6 +190,7 @@ impl Studio {
             ("Content browser", ToggleBrowser),
             ("Levels", Levels),
             ("Physics playground", Playground),
+            ("Neon Courier   Third person", Courier),
             ("Meridian Bay   Open world race", Bay),
             ("Material Lab   PBR sphere grid", Lab),
             ("Refresh assets", Refresh),

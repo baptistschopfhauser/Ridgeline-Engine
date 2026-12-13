@@ -1,5 +1,11 @@
 # Ridgeline Engine
 
+## Neon Courier | Third-person showcase
+
+![Neon Courier in Meridian Bay](docs/courier.png)
+
+Save the current scene, open Ctrl+P, choose **Neon Courier** and press F5. Walk to the mint beacon and press F beside the coupe. [Game controls and export](NEON_COURIER.md)
+
 **[Renderer update](RENDERER.md)** | Ctrl+P > Sun shadows to toggle directional shadows.
 
 **[Follow-up controls, tests and compatibility](FOLLOWUP.md)**

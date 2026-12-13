@@ -76,3 +76,12 @@ with tempfile.TemporaryDirectory() as tmp:
         run(bay / 'Player.exe','--gpu','--smoke')
     shutil.make_archive(str(root / 'target/ci-bay'),'zip',bay)
 print('Meridian Bay passed')
+with tempfile.TemporaryDirectory() as tmp:
+    project = Path(tmp)
+    run(exe,'--project',project,'--build-courier')
+    bay = next((project / 'Builds').glob('Player-*'))
+    run(bay / ('Player'+suffix),'--cpu','--smoke')
+    if os.name == 'nt':
+        run(bay / 'Player.exe','--gpu','--smoke')
+    shutil.make_archive(str(root / 'target/ci-courier'),'zip',bay)
+print('Neon Courier passed')

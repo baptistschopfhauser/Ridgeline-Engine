@@ -14,6 +14,7 @@
 pub mod assets;
 pub mod bay;
 mod collision;
+pub mod courier;
 mod glb;
 pub mod graph;
 mod jpeg;
@@ -205,6 +206,7 @@ impl Scene {
             .iter()
             .any(|a| !a.is_finite() || a.abs() > 1e9)
             || !(1..=3).contains(&self.version)
+            || (self.game.courier && (!self.game.bay || self.game.free_camera))
             || (self.game.bay && self.version != 3)
             || self.objects.len() > 2_000
             || self.objects.iter().any(|o| {
@@ -291,6 +293,8 @@ impl WorldTile {
 
 #[derive(Serialize)]
 pub struct Drive {
+    #[serde(skip)]
+    pub rider: Option<courier::Rider>,
     pub run: Option<bay::Run>,
     pub position: [f64; 3],
     pub yaw: f64,
@@ -306,6 +310,7 @@ pub struct Drive {
 impl Drive {
     pub fn new(offset: f64) -> Self {
         let mut drive = Self {
+            rider: None,
             run: None,
             position: [offset, 0.55, 0.],
             yaw: 0.,
