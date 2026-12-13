@@ -352,6 +352,25 @@ impl Studio {
         if next.position.iter().any(|a| a.abs() > 1e9) || self.scene.objects[self.sel] == next {
             return;
         }
+        let hierarchy_edit = if !d.copy && self.scene.objects.iter().any(|o| o.parent.is_some()) {
+            let original = if d.started {
+                self.history.last().unwrap()
+            } else {
+                &self.scene
+            };
+            let mut draft = original.clone();
+            if self.tool == Tool::Move && self.marked.contains(&d.base.id) {
+                move_marked(&mut draft, original, &self.marked, &d.base, &next);
+            }
+            draft.objects[self.sel] = next.clone();
+            if let Err(e) = draft.propagate_edits(original) {
+                self.status = e;
+                return;
+            }
+            Some(draft)
+        } else {
+            None
+        };
         if !d.started && d.copy {
             if self.scene.objects.len() >= 2000 {
                 return;
@@ -385,21 +404,39 @@ impl Studio {
             }
             d.started = true;
         }
-        if !d.copy && self.tool == Tool::Move && self.marked.contains(&d.base.id) {
-            let delta: [f64; 3] = std::array::from_fn(|i| next.position[i] - d.base.position[i]);
-            let source = self.history.last().unwrap();
-            for (o, base) in self.scene.objects.iter_mut().zip(&source.objects) {
-                if self.marked.contains(&o.id) && !o.surface.locked && !o.surface.hidden {
-                    o.position =
-                        std::array::from_fn(|i| (base.position[i] + delta[i]).clamp(-1e9, 1e9));
-                }
+        if let Some(scene) = hierarchy_edit {
+            self.scene = scene;
+        } else {
+            if !d.copy && self.tool == Tool::Move && self.marked.contains(&d.base.id) {
+                move_marked(
+                    &mut self.scene,
+                    self.history.last().unwrap(),
+                    &self.marked,
+                    &d.base,
+                    &next,
+                );
             }
+            self.scene.objects[self.sel] = next;
         }
-        self.scene.objects[self.sel] = next;
         self.repaint = true;
         self.dirty = true;
         self.levels.pending = true;
         self.status = self.tool.hint().into()
+    }
+}
+
+fn move_marked(
+    scene: &mut super::Scene,
+    source: &super::Scene,
+    marked: &std::collections::BTreeSet<u32>,
+    start: &Object,
+    next: &Object,
+) {
+    let delta: [f64; 3] = std::array::from_fn(|i| next.position[i] - start.position[i]);
+    for (o, base) in scene.objects.iter_mut().zip(&source.objects) {
+        if marked.contains(&o.id) && !o.surface.locked && !o.surface.hidden {
+            o.position = std::array::from_fn(|i| (base.position[i] + delta[i]).clamp(-1e9, 1e9));
+        }
     }
 }
 
@@ -452,4 +489,26 @@ mod tests {
             assert_eq!(a.scene, before)
         }
     }
+}
+
+#[test]
+fn nested_drag_reuses_initial_pose() {
+    let mut a = Studio::new(super::Scene::default());
+    a.scene.version = 3;
+    a.scene.objects[1].parent = Some(a.scene.objects[0].id);
+    let initial = a.scene.clone();
+    a.widget.basis = super::widget::Basis {
+        center: [65., 65.],
+        axes: [[1., 0.], [0., -1.], [0., 0.6]],
+    };
+    a.begin_drag(100, 100, Some(1));
+    for y in [80, 60, 40] {
+        a.motion(100, y, false);
+        let delta = |i: usize| a.scene.objects[i].position[1] - initial.objects[i].position[1];
+        assert!(delta(0) > 0.);
+        assert_eq!(delta(0), delta(1));
+    }
+    assert_eq!(a.history.len(), 1);
+    a.act(Action::Undo);
+    assert_eq!(a.scene, initial);
 }

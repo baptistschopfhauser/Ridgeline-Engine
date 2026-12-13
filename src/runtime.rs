@@ -45,7 +45,7 @@ pub struct Runtime {
     systems: Schedule<Scene>,
     graph: Hierarchy,
     local: Option<Scene>,
-    bind: Vec<([f64; 3], f64)>,
+    bind: Vec<crate::hierarchy::Pose>,
     pub events: Vec<u32>,
     scene: Scene,
     index: super::collision::Index,
@@ -103,11 +103,15 @@ impl Runtime {
             Hierarchy::build(scene.objects.iter().map(|o| (o.id, o.parent))).unwrap_or_default();
         Self {
             local: (!graph.order.is_empty()).then(|| scene.clone()),
-            bind: scene
-                .objects
-                .iter()
-                .map(|o| (o.position, o.rotation))
-                .collect(),
+            bind: if graph.order.is_empty() {
+                Vec::new()
+            } else {
+                scene
+                    .objects
+                    .iter()
+                    .map(crate::hierarchy::Pose::from)
+                    .collect()
+            },
             falling: scene
                 .objects
                 .iter()
@@ -132,6 +136,38 @@ impl Runtime {
     }
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+    /// Set a pose in the authored coordinate frame before inherited motion.
+    /// The next fixed tick resolves descendants. No editor data is modified.
+    pub fn set_pose(
+        &mut self,
+        id: u32,
+        position: [f64; 3],
+        rotation: f64,
+        tilt: [f64; 2],
+        scale: [f64; 3],
+    ) -> Result<(), String> {
+        if position.iter().any(|v| !v.is_finite() || v.abs() > 1e9)
+            || !rotation.is_finite()
+            || tilt.iter().any(|v| !v.is_finite())
+            || scale.iter().any(|v| !(0.001..=10000.).contains(v))
+        {
+            return Err("Invalid pose".into());
+        }
+        let scene = self.local.as_mut().unwrap_or(&mut self.scene);
+        let o = scene
+            .objects
+            .iter_mut()
+            .find(|o| o.id == id)
+            .ok_or("Unknown object")?;
+        o.position = position;
+        o.rotation = rotation;
+        o.tilt = tilt;
+        o.scale = scale;
+        if self.local.is_none() {
+            self.index = super::collision::Index::new(&self.scene)
+        }
+        Ok(())
     }
     pub fn seconds(&self) -> f64 {
         self.steps as f64 * STEP
@@ -171,21 +207,18 @@ impl Runtime {
             for (dst, src) in self.scene.objects.iter_mut().zip(&local.objects) {
                 dst.position = src.position;
                 dst.rotation = src.rotation;
+                dst.scale = src.scale;
+                dst.tilt = src.tilt;
             }
             for &(child, parent) in &self.graph.order {
-                let p = &self.scene.objects[parent];
-                let (base, yaw) = self.bind[parent];
-                let turn = p.rotation - yaw;
-                let (sn, cs) = turn.to_radians().sin_cos();
-                let [x, y, z] = local.objects[child].position;
-                let pos = [
-                    p.position[0] + (x - base[0]) * cs - (z - base[2]) * sn,
-                    p.position[1] + y - base[1],
-                    p.position[2] + (x - base[0]) * sn + (z - base[2]) * cs,
-                ];
-                let c = &mut self.scene.objects[child];
-                c.position = pos;
-                c.rotation += turn;
+                let (p, c) = if parent < child {
+                    let (a, b) = self.scene.objects.split_at_mut(child);
+                    (&a[parent], &mut b[0])
+                } else {
+                    let (a, b) = self.scene.objects.split_at_mut(parent);
+                    (&b[0], &mut a[child])
+                };
+                self.bind[parent].inherit(p, c);
             }
             self.index = super::collision::Index::new(&self.scene);
         }
@@ -496,5 +529,38 @@ fn slope_tunnel_and_rebound_replay() {
             assert_eq!(result, previous);
         }
         reference = Some(result);
+    }
+}
+
+#[test]
+fn nested_full_pose_in_play() {
+    let mut s = Scene {
+        version: 3,
+        ..Default::default()
+    };
+    for (i, o) in s.objects.iter_mut().enumerate() {
+        o.position = [0., i as f64, 0.];
+        o.scale = [1.; 3];
+    }
+    s.objects[1].parent = Some(s.objects[0].id);
+    s.objects[2].parent = Some(s.objects[1].id);
+    s.objects.reverse();
+    let mut rt = Runtime::new(&s);
+    let id = s.objects[2].id;
+    rt.set_pose(id, [0.; 3], 0., [90., 0.], [2.; 3]).unwrap();
+    assert!(rt.set_pose(id, [0.; 3], 0., [0.; 2], [0.; 3]).is_err());
+    for _ in 0..10 {
+        rt.step(
+            &Input {
+                throttle: 0.,
+                steering: 0.,
+            },
+            0.,
+        );
+        let child = &rt.scene.objects[0];
+        assert!((child.position[2] - 4.).abs() < 1e-8);
+        assert!(child.position[1].abs() < 1e-8);
+        assert_eq!(child.scale, [2.; 3]);
+        assert!((child.tilt[0] - 90.).abs() < 1e-8);
     }
 }

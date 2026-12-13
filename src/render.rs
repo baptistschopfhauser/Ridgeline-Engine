@@ -37,6 +37,7 @@ f 5/1 8/2 4/3 1/4",
 pub struct Frame {
     shadows: shadows::Maps,
     pub shadow_overflow: bool,
+    pub material_bakes: usize,
     graph_cache: std::collections::HashMap<crate::graph::Graph, Texture>,
     #[cfg(windows)]
     gpu: Option<d3d::Gpu>,
@@ -191,6 +192,7 @@ impl Frame {
     }
     pub fn allocated_bytes(&self) -> usize {
         self.shadows.bytes()
+            + self.material_bytes()
             + 4 * (self.rgb.capacity() + self.depth.capacity() + self.ids.capacity())
     }
     pub fn editor() -> Self {
@@ -491,6 +493,7 @@ impl Frame {
         drive: Option<&Drive>,
     ) {
         let (w, h) = dim;
+        self.material_bakes = 0;
         self.reset(w, h);
         if w == 0 || h == 0 {
             return;
@@ -580,8 +583,16 @@ impl Frame {
             .take(16)
             .collect();
         let mut cache = std::mem::take(&mut self.graph_cache);
+        // Keep the active working set. Clearing everything here forced every
+        // graph to bake again on every frame of a 129-material scene.
         if cache.len() > 128 {
-            cache.clear();
+            let active: std::collections::HashSet<_> = scene
+                .objects
+                .iter()
+                .filter(|o| visible(o))
+                .filter_map(|o| o.surface.graph.as_ref())
+                .collect();
+            cache.retain(|graph, _| active.contains(graph));
         }
         for (i, o) in scene.objects.iter().enumerate() {
             if !visible(o) {
@@ -615,6 +626,7 @@ impl Frame {
             let baked = o.surface.graph.as_ref().and_then(|graph| {
                 if !cache.contains_key(graph) {
                     cache.insert(graph.clone(), graph.bake().ok()?);
+                    self.material_bakes += 1;
                 }
                 cache.get(graph)
             });
@@ -1166,7 +1178,50 @@ mod sweep;
 pub use sweep::camera_cast;
 
 impl Frame {
+    pub fn material_bytes(&self) -> usize {
+        self.graph_cache
+            .values()
+            .map(|t| t.rgb.capacity() * std::mem::size_of::<u32>())
+            .sum()
+    }
     pub fn cached_graphs(&self) -> usize {
         self.graph_cache.len()
     }
+}
+
+#[test]
+fn material_working_set_survives_threshold() {
+    use crate::graph::{Graph, Node};
+    let mut s = Scene::default();
+    let template = s.objects[0].clone();
+    s.objects = (1..=129)
+        .map(|id| {
+            let mut o = template.clone();
+            o.id = id;
+            o.surface.graph = Some(Graph {
+                version: 2,
+                preset: 0,
+                nodes: vec![Node::Color(id), Node::Output(0)],
+            });
+            o
+        })
+        .collect();
+    let mut f = Frame::editor();
+    let lib = Library::default();
+    let draw =
+        |f: &mut Frame, s: &Scene| f.scene((48, 32), s, &lib, ([0.; 3], 0., 1.), Some(0), None);
+    draw(&mut f, &s);
+    assert_eq!(f.material_bakes, 129);
+    assert_eq!(f.material_bytes(), 129 * 128 * 128 * 4);
+    let image = f.rgb.clone();
+    draw(&mut f, &s);
+    assert_eq!(f.material_bakes, 0);
+    assert_eq!(f.rgb, image);
+    s.objects[0].surface.graph = Some(Graph::preset(1));
+    draw(&mut f, &s);
+    assert_eq!(f.material_bakes, 1);
+    s.objects.truncate(1);
+    draw(&mut f, &s);
+    assert_eq!(f.cached_graphs(), 1);
+    assert_eq!(f.material_bakes, 0);
 }

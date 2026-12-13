@@ -47,3 +47,16 @@ In Wiring, paste or type `u4 t0,30,-25,10 w1 #123854 #6bded3 m3,4,2 o5`. The tra
 The editor keeps source copies in `project-data/.studio/derived-v1/sources` after successful imports, including files too large for the decoded cache. Run `Restore missing scene assets` to recreate referenced meshes, base textures and normal maps in the assets folder with content-based names. The editor verifies the hash and parses the backup before writing. It never replaces existing files. Move broken originals out of assets before refreshing. Backups cannot restore files lost before the first successful import. The 32 MiB source limit still applies.
 
 Decoded entries use checksums and atomic replacement. The 16 MiB entry and 1.4 million pixel or scalar limits apply only to decoded entries. There is no automatic eviction. Source copies consume disk space even after deleting originals. Keep separate backups before clearing the cache.
+
+## Transform hierarchies
+
+1. Ctrl+click the children in the viewport. Click the intended parent in the Outliner.
+2. Run `Parent marked objects to active` with Ctrl+P. The objects retain their current world poses. Linking clears the marks. A > prefix in the Outliner identifies a child.
+3. Translate, scale or rotate the parent. A drag uses the initial scene for every pointer sample and forms one undo step. Protected descendants prevent a partial edit. Explicitly moved members of a multi-selection receive the edit once.
+4. Use `Select parent in Outliner` to navigate up or `Detach active from parent` to preserve the current world pose without further inheritance.
+
+Runtime systems can call `Runtime::set_pose` with an object ID, position, yaw, two tilt angles and scale before a fixed tick. Angles use degrees. The scene stores world poses. The engine applies parent changes relative to the pose at Play start. Scale ratios apply component by component. Rotated children under nonuniform scaling cannot represent shear.
+
+## Material cache profiling
+
+Open Performance stats and expand Profiler. Graphs counts resident baked textures in the main view. Bakes counts textures generated during its latest rendered frame. The MiB figure covers their pixel buffers and is included in Host buffers. Once the cache exceeds 128 entries, the renderer removes unused graphs while retaining active materials. The threshold is not a hard memory cap.

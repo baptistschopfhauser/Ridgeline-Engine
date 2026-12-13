@@ -17,6 +17,7 @@ mod collision;
 pub mod courier;
 mod glb;
 pub mod graph;
+mod hierarchy;
 mod jpeg;
 pub mod lighting;
 pub mod racing;

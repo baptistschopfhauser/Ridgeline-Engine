@@ -241,6 +241,9 @@ impl Studio {
             ("Align marked objects on X", Align(0)),
             ("Align marked objects on Y", Align(1)),
             ("Align marked objects on Z", Align(2)),
+            ("Parent marked objects to active", AttachMarked),
+            ("Select parent in Outliner", JumpParent),
+            ("Detach active from parent", DetachParent),
             ("Move hierarchy +X", Family(1)),
             ("Move hierarchy -X", Family(-1)),
             ("Reset panel sizes", ResetPanels),
@@ -547,4 +550,38 @@ fn remap_transform_keys() {
         a.text = bad.into();
         assert!(a.commands().is_empty());
     }
+}
+
+#[test]
+fn parenting_undo_protection_and_cycles() {
+    let mut a = Studio::new(Scene::default());
+    a.sel = 0;
+    let [root, child] = [a.scene.objects[0].id, a.scene.objects[1].id];
+    a.marked.insert(child);
+    a.act(Action::AttachMarked);
+    assert_eq!(a.scene.objects[1].parent, Some(root));
+    assert!(a.marked.is_empty());
+    a.sel = 1;
+    a.act(Action::JumpParent);
+    assert_eq!(a.sel, 0);
+    let linked = a.scene.clone();
+    a.sel = 1;
+    a.marked.clear();
+    a.marked.insert(root);
+    a.act(Action::AttachMarked);
+    assert_eq!(a.scene, linked);
+    a.marked.clear();
+    a.sel = 0;
+    a.act(Action::Edit(7, 1.));
+    assert_ne!(a.scene.objects[1].position, linked.objects[1].position);
+    a.act(Action::Undo);
+    assert_eq!(a.scene, linked);
+    a.scene.objects[1].surface.locked = true;
+    let locked = a.scene.clone();
+    a.act(Action::Edit(0, 1.));
+    assert_eq!(a.scene, locked);
+    a.scene.objects[1].surface.locked = false;
+    a.sel = 1;
+    a.act(Action::DetachParent);
+    assert_eq!(a.scene.objects[1].parent, None);
 }

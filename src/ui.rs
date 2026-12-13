@@ -800,7 +800,18 @@ impl Studio {
             };
             button(left + 204, top + 63, 145, &cap, FrameLimit, self.limit != 0);
             if self.perf.expanded {
-                g.block(left + 12, top + 94, 337, 132, BASE);
+                g.block(left + 12, top + 94, 337, 154, BASE);
+                g.text(
+                    left + 22,
+                    top + 221,
+                    DIM,
+                    &format!(
+                        "Graphs {}   Bakes {}   {:.1} MiB",
+                        self.frame.cached_graphs(),
+                        self.frame.material_bakes,
+                        self.frame.material_bytes() as f32 / 1048576.
+                    ),
+                );
                 let mb = self.lib.bytes as f32 / 1048576.;
                 g.text(
                     left + 22,
@@ -926,7 +937,14 @@ impl Studio {
                 &format!(
                     "{icon} {}  {}",
                     o.surface.layer + 1,
-                    short(&o.name, ((left - 83) / 7) as usize)
+                    short(
+                        &if o.parent.is_some() {
+                            format!("> {}", o.name)
+                        } else {
+                            o.name.clone()
+                        },
+                        ((left - 83) / 7) as usize
+                    )
                 ),
                 Select(i),
                 i == self.sel || self.marked.contains(&o.id),

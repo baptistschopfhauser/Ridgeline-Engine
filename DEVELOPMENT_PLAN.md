@@ -36,7 +36,7 @@ The full checklist below separates tests that passed locally from implementation
 | 0.15 - Assets | Favorites, source recovery, failed refresh protection and bulk fixture. | Large assets, dependency graphs and format coverage. |
 | 0.16 - Graph | [Four presets](docs/graph.png), live texture bake, persistence and source generation. | WGSL compilation, shader diagnostics and advanced shading. |
 
-The Windows navigation build passed 117 tests, up from 79 at the original 0.16 tag. See [the follow-up checks](FOLLOWUP.md) for subsequent changes. The individual checks below describe the shipped subset. Passing a fixture review does not complete the other tasks in that milestone.
+The Windows hierarchy build passed 122 tests, up from 79 at the original 0.16 tag. See [the follow-up checks](FOLLOWUP.md) for subsequent changes. The individual checks below describe the shipped subset. Passing a fixture review does not complete the other tasks in that milestone.
 
 Git records v0.8.0 at b91941f, RC1 work at 12ed03f and the README at b155481. The local origin/main reference pointed to b155481 at review time.
 
@@ -193,11 +193,13 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.11-2** *In progress* - Evaluate bevy_ecs and glam. Map stable object IDs to entities, components and transform hierarchies. Version scene schemas and write reversible migrations. [Evidence](src/lib.rs)
   - [x] Preserve object IDs and transforms through scene serialization.
   - [x] Validate hierarchy IDs and propagate translation and yaw in Play. Test lossless schema migration and reject destructive downgrade. [Evidence](src/runtime.rs)
-  - [ ] Evaluate ECS backends, inherited scale and full orientation.
+  - [x] Apply parent translation, all three rotation axes and component scale in Play and editor transforms. Check cycles, protected descendants, undo, nested motion and singular rotations. [Evidence](src/hierarchy.rs)
+  - [ ] Evaluate bevy_ecs and glam. Compare transform storage and update costs.
 - [ ] **0.11-3** *In progress* - Add fixed and variable schedules, events, jobs, async loading, cancellation, memory tracking and resource budgets. Profile before adding custom allocators. [Evidence](src/runtime.rs)
   - [x] Run gameplay at a fixed step with interpolated display poses.
   - [x] Deliver pickup IDs each tick and support cancellation between asset files with a bounded cache. [Evidence](src/runtime.rs)
-  - [ ] General job orchestration, display systems and memory reports.
+  - [x] Report baked texture bytes and per-frame bake counts. Test a working set of 129 materials through reuse, edit and removal. [Evidence](src/render.rs)
+  - [ ] General job orchestration, display systems and broader memory reports.
 - [ ] **0.11-4** *In progress* - Define plugin manifests, dependency resolution, configuration and module loading. Start with statically registered Rust plugins. Isolate reloadable code behind a versioned boundary.
   - [x] Check static plugin API, dependency order and refusal to unload required systems. [Evidence](crates/kernel/src/lib.rs)
   - [ ] External manifests, configuration and a reloadable module boundary.

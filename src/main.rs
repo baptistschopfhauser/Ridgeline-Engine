@@ -260,6 +260,9 @@ enum Action {
     SaveGroup(u8),
     RecallGroup(u8),
     Align(usize),
+    JumpParent,
+    AttachMarked,
+    DetachParent,
     Family(i8),
     GraphEdit(u8),
     Board,
@@ -1316,6 +1319,19 @@ impl Studio {
                 self.status = format!("{} editable members", self.marked.len());
                 return;
             }
+            JumpParent => {
+                if let Some(id) = self.scene.objects.get(self.sel).and_then(|o| o.parent)
+                    && let Some(i) = self.scene.objects.iter().position(|o| o.id == id)
+                {
+                    self.sel = i;
+                    self.scroll = i.saturating_sub(2);
+                    self.marked.clear();
+                    self.status = format!("Parent   {}", self.scene.objects[i].name);
+                } else {
+                    self.status = "No parent".into();
+                }
+                return;
+            }
             Mark | ClearMarks => {
                 if matches!(a, ClearMarks) {
                     self.marked.clear();
@@ -1562,6 +1578,30 @@ impl Studio {
                     if self.marked.contains(&o.id) && !o.surface.locked && !o.surface.hidden {
                         o.position[axis] = v;
                     }
+                }
+            }
+            AttachMarked => {
+                let Some(root) = self.scene.objects.get(self.sel) else {
+                    return;
+                };
+                let id = root.id;
+                let mut changed = false;
+                for o in &mut self.scene.objects {
+                    if o.id != id && self.marked.contains(&o.id) && o.parent != Some(id) {
+                        o.parent = Some(id);
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    self.status =
+                        "Mark children first, then select the parent in the Outliner".into();
+                    return;
+                }
+                self.scene.version = self.scene.version.max(2);
+            }
+            DetachParent => {
+                if let Some(o) = self.scene.objects.get_mut(self.sel) {
+                    o.parent = None
                 }
             }
             Family(sign) => {
@@ -1820,6 +1860,20 @@ impl Studio {
             }
             _ => return,
         }
+        if matches!(
+            a,
+            Edit(..)
+                | ResetTool
+                | ApplyText(input::Field::Number(_))
+                | VertexSnap
+                | MeshSnap
+                | GroundSnap
+        ) && let Err(e) = self.scene.propagate_edits(&old)
+        {
+            self.scene = old;
+            self.status = e;
+            return;
+        }
         if !matches!(
             a,
             LockObject | HideObject | Isolate | ShowAll | ToggleLayer(_)
@@ -1848,6 +1902,9 @@ impl Studio {
         self.redo.clear();
         self.dirty = true;
         self.levels.pending = true;
+        if matches!(a, AttachMarked) {
+            self.marked.clear();
+        }
         if matches!(a, Delete) {
             self.marked.remove(&old.objects[before_sel].id);
         }
