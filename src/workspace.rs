@@ -2,6 +2,8 @@ use super::*;
 const CONFIG: &str = "project-data/.studio/layout.json";
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Layout {
+    #[serde(default = "default_keys")]
+    pub keys: [u8; 4],
     #[serde(default)]
     pub local_axes: bool,
     #[serde(default)]
@@ -31,12 +33,21 @@ pub struct Layout {
     #[serde(skip)]
     pub active: Option<bool>,
 }
+fn default_keys() -> [u8; 4] {
+    *b"QWER"
+}
+fn valid_keys(keys: [u8; 4]) -> bool {
+    keys.iter()
+        .enumerate()
+        .all(|(i, k)| k.is_ascii_uppercase() && !b"FIJKLOU".contains(k) && !keys[..i].contains(k))
+}
 fn default_inspector() -> i32 {
     238
 }
 impl Default for Layout {
     fn default() -> Self {
         Self {
+            keys: default_keys(),
             local_axes: false,
             favorites: Default::default(),
             sensitivity: 0,
@@ -60,10 +71,14 @@ impl Layout {
         if cfg!(test) {
             return Self::default();
         }
-        fs::read(CONFIG)
+        let mut layout: Self = fs::read(CONFIG)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if !valid_keys(layout.keys) {
+            layout.keys = default_keys()
+        }
+        layout
     }
     pub fn right(&self) -> i32 {
         self.inspector
@@ -137,6 +152,26 @@ impl Studio {
     pub fn commands(&self) -> Vec<(String, Action)> {
         use Action::*;
         let needle = self.text.trim().to_lowercase();
+        if needle == "object actions"
+            && let Some(o) = self.scene.objects.get(self.sel)
+        {
+            return [
+                ("Focus", Focus),
+                ("Duplicate", Duplicate),
+                (if o.surface.locked { "Unlock" } else { "Lock" }, LockObject),
+                (if o.surface.hidden { "Show" } else { "Hide" }, HideObject),
+                ("Isolate", Isolate),
+                ("Show all", ShowAll),
+                ("Snap to mesh below", MeshSnap),
+                ("Mark selection", Mark),
+            ]
+            .into_iter()
+            .map(|(label, a)| (format!("{label}    /    {}", o.name), a))
+            .collect();
+        }
+        let names = ["Move", "Scale", "Rotate", "Reset"];
+        let labels: [String; 4] =
+            std::array::from_fn(|i| format!("{}   {}", names[i], self.layout.keys[i] as char));
         let mut entries: Vec<_> = [
             ("Scene A   Main", SceneTab(false)),
             ("Scene B   Alternate", SceneTab(true)),
@@ -150,17 +185,25 @@ impl Studio {
             ("Second viewport   Top inset", Inset),
             ("Full viewport   F11", Immersive),
             ("Focus selection   F", Focus),
-            ("Move   Q", Choose(Tool::Move)),
-            ("Scale   W", Choose(Tool::Scale)),
-            ("Rotate   E", Choose(Tool::Rotate)),
+            (labels[0].as_str(), Choose(Tool::Move)),
+            (labels[1].as_str(), Choose(Tool::Scale)),
+            (labels[2].as_str(), Choose(Tool::Rotate)),
+            (labels[3].as_str(), ResetTool),
+            ("Bind QWER   Restore tool keys", Bind(*b"QWER")),
+            ("Bind WREX   Move Scale Rotate Reset", Bind(*b"WREX")),
             ("Add cube", Add),
             ("Duplicate selection", Duplicate),
             ("Reset view", Home),
             ("Clear normal map", Normal(None)),
+            ("Material environment refraction toggle", Transmission),
+            ("Material thin scattering toggle", Scatter),
+            ("Material area quality cycle", AreaQuality),
+            ("Material metrics", MaterialMetrics),
             ("Material clear coat toggle", Coat),
             ("Material anisotropy toggle", Anisotropic),
             ("Node canvas", Board),
             ("Material graph", Dock(3)),
+            ("Camera path   Play saved views", CameraPath),
             ("Local axes toggle   Move", LocalAxes),
             ("Camera collision toggle", CameraCollision),
             ("Camera cinematic acceleration", Smooth),
@@ -210,6 +253,7 @@ impl Studio {
             ("Meridian Bay   Open world race", Bay),
             ("Material Lab   PBR sphere grid", Lab),
             ("Refresh assets", Refresh),
+            ("Restore missing scene assets", RestoreAssets),
             ("Cancel asset refresh", CancelLoad),
             ("Undo", Undo),
             ("Redo", Redo),
@@ -218,6 +262,20 @@ impl Studio {
         .filter(|(label, _)| label.to_lowercase().contains(&needle))
         .map(|(label, a)| (label.to_string(), a))
         .collect();
+        if let Some(keys) = needle.strip_prefix("bind ")
+            && let Ok(keys) = <[u8; 4]>::try_from(keys.to_ascii_uppercase().as_bytes())
+        {
+            entries.clear();
+            if valid_keys(keys) {
+                entries.push((
+                    format!(
+                        "Bind Move {} / Scale {} / Rotate {} / Reset {}",
+                        keys[0] as char, keys[1] as char, keys[2] as char, keys[3] as char
+                    ),
+                    Bind(keys),
+                ));
+            }
+        }
         if needle == "pivot" || needle.starts_with("pivot ") {
             entries.insert(
                 0,
@@ -346,6 +404,9 @@ impl Studio {
             if self.messages.len() >= 128 {
                 self.messages.pop_front();
             }
+            if !self.messages.is_empty() {
+                self.notice = Some(Instant::now());
+            }
             self.messages.push_back(self.status.clone());
         }
     }
@@ -465,4 +526,25 @@ fn asset_command_opens_preview() {
     }
     a.type_char('\r');
     assert!(a.inspect.is_some());
+}
+
+#[test]
+fn remap_transform_keys() {
+    let mut a = Studio::new(Scene::default());
+    a.text = "bind wrex".into();
+    let action = a.commands()[0].1;
+    a.act(action);
+    assert!(a.shortcut(82, false));
+    assert!(a.tool == Tool::Scale);
+    assert!(a.shortcut(87, false));
+    assert!(a.tool == Tool::Move);
+    let saved = serde_json::to_string(&a.layout).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Layout>(&saved).unwrap().keys,
+        *b"WREX"
+    );
+    for bad in ["bind wwww", "bind fghs", "bind 1234"] {
+        a.text = bad.into();
+        assert!(a.commands().is_empty());
+    }
 }

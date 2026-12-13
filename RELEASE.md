@@ -1,6 +1,6 @@
 # Ridgeline Engine 0.16.0 | Windows follow-up
 
-[Editor tools and controls](TOOLS.md) covers selection, snapping, the material canvas, physics and cache recovery.
+[Editor tools and controls](TOOLS.md) covers camera paths, remapping, the second viewport, material effects and source recovery.
 
 **[Renderer update](RENDERER.md)** | Ctrl+P > Sun shadows to toggle directional shadows.
 

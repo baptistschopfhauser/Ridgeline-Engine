@@ -1160,3 +1160,13 @@ fn diagnostics_keep_picks_and_leave_play_lit() {
         assert_eq!(frame.rgb, lit);
     }
 }
+
+#[path = "sweep.rs"]
+mod sweep;
+pub use sweep::camera_cast;
+
+impl Frame {
+    pub fn cached_graphs(&self) -> usize {
+        self.graph_cache.len()
+    }
+}

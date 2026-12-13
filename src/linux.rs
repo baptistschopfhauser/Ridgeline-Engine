@@ -337,7 +337,10 @@ pub(super) fn run() {
                                 b.state & 8 != 0,
                             ),
                             3 => app.right_press(b.x, b.y),
-                            4 | 5 => app.wheel(b.x, b.detail == 4),
+                            4 | 5 => {
+                                app.pointer = (b.x, b.y);
+                                app.wheel(b.x, b.detail == 4)
+                            }
                             _ => (),
                         }
                         confirm = false;

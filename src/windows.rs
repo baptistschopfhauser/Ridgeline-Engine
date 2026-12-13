@@ -228,6 +228,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 };
                 ScreenToClient(hwnd, &mut p);
                 let up = (wp >> 16) as i16 > 0;
+                app.pointer = (p.x, p.y);
                 app.wheel(p.x, up);
             }),
             WM_PAINT => {

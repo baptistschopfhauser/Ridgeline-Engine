@@ -180,6 +180,15 @@ impl Studio {
         if self.field.is_some() || self.inspect.is_some() || self.runtime.is_some() {
             return false;
         }
+        let k = self
+            .layout
+            .keys
+            .iter()
+            .position(|&x| u32::from(x) == k)
+            .map_or_else(
+                || if (65..=90).contains(&k) { 0 } else { k },
+                |i| u32::from(b"QWER"[i]),
+            );
         let a = match k {
             81 => Action::Choose(Tool::Move),
             87 => Action::Choose(Tool::Scale),

@@ -148,6 +148,21 @@ impl Studio {
             self.repaint = true;
             return;
         }
+        if self.inset.is_some()
+            && self.buttons.iter().any(|(b, a)| {
+                matches!(a, Action::InsetPick)
+                    && (b.left..b.right).contains(&x)
+                    && (b.top..b.bottom).contains(&self.pointer.1)
+            })
+        {
+            let next = (self.inset_zoom * if up { 1.2 } else { 1. / 1.2 }).clamp(0.1, 100.);
+            let difference = 1. / self.inset_zoom - 1. / next;
+            self.inset_center[0] += (x - self.left - 128) as f64 * difference;
+            self.inset_center[2] += (self.pointer.1 - self.top - 110) as f64 * difference;
+            self.inset_zoom = next;
+            self.repaint = true;
+            return;
+        }
         if self.fly.anchor.is_some() {
             self.fly.speed = (self.fly.speed * if up { 1.25 } else { 0.8 }).clamp(0.5, 256.);
             return;
@@ -223,6 +238,8 @@ enum Action {
     InsetPick,
     Rebound(u8),
     CollisionGroup(u8),
+    Bind([u8; 4]),
+    CameraPath,
     LocalAxes,
     Pivot,
     GroundSnap,
@@ -252,6 +269,10 @@ enum Action {
     Normal(Option<usize>),
     Coat,
     Anisotropic,
+    Transmission,
+    Scatter,
+    AreaQuality,
+    MaterialMetrics,
     FinishToggle,
     CycleLamp,
     Sphere,
@@ -259,6 +280,7 @@ enum Action {
     Alpha,
     Road,
     Perspective,
+    RestoreAssets,
     Refresh,
     CancelLoad,
     Relink,
@@ -308,6 +330,7 @@ struct Studio {
     field: Option<Field>,
     text: String,
     query: String,
+    notice: Option<Instant>,
     pointer: (i32, i32),
     widget: widget::Widget,
     tool: Tool,
@@ -333,6 +356,8 @@ struct Studio {
     scroll: usize,
     lib: Library,
     catalog: catalog::Catalog,
+    inset_center: [f64; 3],
+    inset_zoom: f64,
     inset: Option<Box<render::Frame>>,
     frame: render::Frame,
     repaint: bool,
@@ -377,12 +402,15 @@ impl Studio {
             field: None,
             text: String::new(),
             query: String::new(),
+            notice: None,
             pointer: (-1, -1),
             widget: Default::default(),
             tool: Tool::Move,
             drag: None,
             lib: Library::default(),
             catalog: Default::default(),
+            inset_center: [0.; 3],
+            inset_zoom: 1.,
             inset: None,
             frame: render::Frame::editor(),
             repaint: true,
@@ -719,6 +747,7 @@ impl Studio {
             return;
         }
         if matches!(a, Play | PlayHere) {
+            self.fly.path = None;
             self.fly.anchor = None;
             self.field = None;
             self.runtime = if self.runtime.is_some() {
@@ -856,6 +885,8 @@ impl Studio {
                 self.inset = if self.inset.is_some() {
                     None
                 } else {
+                    self.inset_center = self.center;
+                    self.inset_zoom = (self.zoom * 0.2).clamp(0.5, 12.);
                     Some(Box::new(render::Frame::editor()))
                 };
                 return;
@@ -911,6 +942,19 @@ impl Studio {
                 self.status = format!("Collision view {}", self.frame.collision_view);
                 return;
             }
+            Bind(keys) => {
+                self.layout.keys = keys;
+                self.layout.persist();
+                self.status = format!("Tool keys   {}", String::from_utf8_lossy(&keys));
+                return;
+            }
+            CameraPath => {
+                if self.runtime.is_none() {
+                    self.fly.path = Some(0.);
+                    self.path_step(0.);
+                }
+                return;
+            }
             LocalAxes => {
                 self.layout.local_axes = !self.layout.local_axes;
                 self.layout.persist();
@@ -949,6 +993,29 @@ impl Studio {
                     }
                     self.layout.persist();
                 }
+                return;
+            }
+            MaterialMetrics => {
+                let variants = self
+                    .scene
+                    .objects
+                    .iter()
+                    .filter_map(|o| o.surface.graph.as_ref())
+                    .collect::<std::collections::HashSet<_>>();
+                let m = self
+                    .scene
+                    .objects
+                    .get(self.sel)
+                    .and_then(|o| o.surface.pbr)
+                    .unwrap_or_default();
+                self.status = format!(
+                    "{} graphs / {} baked / {} area samples / scatter {} / glass {}",
+                    variants.len(),
+                    self.frame.cached_graphs(),
+                    [1, 4, 16][m.quality.min(2) as usize],
+                    m.scatter,
+                    m.transmission
+                );
                 return;
             }
             GraphZoom => {
@@ -1109,6 +1176,26 @@ impl Studio {
                         .store(true, std::sync::atomic::Ordering::Relaxed);
                     self.status = "Cancelling load".into();
                 }
+                return;
+            }
+            RestoreAssets => {
+                if self.loading.is_some() {
+                    self.status = "Wait for asset refresh".into();
+                    return;
+                }
+                let result = assets::restore_sources(
+                    Path::new(assets::ROOT),
+                    Path::new("project-data/.studio/derived-v1"),
+                    &self.scene,
+                    &self.lib,
+                );
+                self.refresh();
+                self.status = match result {
+                    Ok((count, missing)) => {
+                        format!("Restored {count} files / {missing} unavailable")
+                    }
+                    Err(e) => format!("Restore stopped: {e}"),
+                };
                 return;
             }
             Refresh => {
@@ -1603,14 +1690,16 @@ impl Studio {
                     };
                 }
             }
-            Coat | Anisotropic => {
+            Coat | Anisotropic | Transmission | Scatter | AreaQuality => {
                 if let Some(o) = self.scene.objects.get_mut(self.sel) {
                     self.scene.version = 3;
                     let m = o.surface.pbr.get_or_insert_default();
-                    if matches!(a, Coat) {
-                        m.coat = !m.coat;
-                    } else {
-                        m.anisotropic = !m.anisotropic;
+                    match a {
+                        Coat => m.coat = !m.coat,
+                        Anisotropic => m.anisotropic = !m.anisotropic,
+                        Transmission => m.transmission = !m.transmission,
+                        Scatter => m.scatter = !m.scatter,
+                        _ => m.quality = (m.quality + 1) % 3,
                     }
                 }
             }
@@ -1820,7 +1909,12 @@ impl Studio {
             }
         } else {
             if self.fly.anchor.is_some() {
+                self.fly.path = None;
                 self.flight_step(x, z, key(b'E') - key(b'Q'), dt, key(16) > 0.);
+                return;
+            }
+            if self.fly.path.is_some() {
+                self.path_step(dt);
                 return;
             }
             let x = key(b'L') - key(b'J');

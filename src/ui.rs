@@ -184,13 +184,13 @@ impl Studio {
                     (232, 144),
                     &self.scene,
                     &self.lib,
-                    (self.center, 0., (self.zoom * 0.2).clamp(0.5, 12.)),
+                    (self.inset_center, 0., self.inset_zoom),
                     Some(self.sel),
                     None,
                 );
             }
             g.block(x - 2, y - 26, 236, 172, BASE);
-            g.text(x + 6, y - 22, ACCENT, "TOP   /   Click to select");
+            g.text(x + 6, y - 22, ACCENT, "TOP   RMB pan / Wheel zoom");
             g.text(x + 210, y - 22, TEXT, "X");
             let mut target = viewport::Presentation::default();
             f.prepare(&mut target, (232, 144));
@@ -538,13 +538,9 @@ impl Studio {
                 g.block(x, y + 5, 3, 17, ACCENT)
             }
             if let Choose(tool) = a {
-                let key = match tool {
-                    Tool::Move => "Q",
-                    Tool::Scale => "W",
-                    Tool::Rotate => "E",
-                };
+                let key = (self.layout.keys[tool as usize] as char).to_string();
                 g.soft(x + 5, y + 4, 20, 19, if active { ACCENT } else { 0x393d46 });
-                g.text(x + 10, y + 5, if active { BASE } else { TEXT }, key);
+                g.text(x + 10, y + 5, if active { BASE } else { TEXT }, &key);
                 g.text(x + 32, y + 5, ink, &t[4..]);
             } else if row {
                 let hue = match t.as_bytes().first() {
@@ -740,7 +736,14 @@ impl Studio {
                     self.tool == tool,
                 )
             }
-            button(left + 307, 59, 85, "R   Reset", ResetTool, false);
+            button(
+                left + 307,
+                59,
+                85,
+                &format!("{}   Reset", self.layout.keys[3] as char),
+                ResetTool,
+                false,
+            );
             button(r - 99, 59, 93, "Play Here", PlayHere, false);
             if r - left > 835 {
                 g.text(
@@ -1818,6 +1821,51 @@ impl Studio {
                 DIM,
                 "Arrows   Adjust    Shift + Up/Down   Z    Ctrl+Z   Undo",
             );
+        }
+        if !play
+            && self.field.is_none()
+            && self.inspect.is_none()
+            && self.drag.is_none()
+            && self.fly.anchor.is_none()
+        {
+            let (px, py) = self.pointer;
+            let hint = self
+                .buttons
+                .iter()
+                .find(|(b, _)| (b.left..b.right).contains(&px) && (b.top..b.bottom).contains(&py))
+                .and_then(|(_, a)| match a {
+                    Choose(tool) => Some(tool.hint()),
+                    Select(_) => Some("Right click for object actions"),
+                    Use(_) => Some("Click to apply / Right click for preview"),
+                    ResetTool => Some("Reset only the current transform tool"),
+                    Play => Some("F5 to test the scene / Esc to return"),
+                    Save => Some("Save the active scene   Ctrl+S"),
+                    Undo => Some("Undo the last edit   Ctrl+Z"),
+                    Redo => Some("Redo the last edit   Ctrl+Y"),
+                    MeshSnap => Some("Snap to the first triangle below the selection"),
+                    _ => None,
+                });
+            if let Some(msg) = hint {
+                let width = (msg.len() as i32 * 8 + 24).min(w - 16);
+                let x = (px + 10).clamp(8, w - width - 8);
+                let y = if py + 58 < h { py + 24 } else { py - 36 };
+                g.soft(x, y, width, 28, BASE);
+                g.text(x + 10, y + 5, TEXT, msg);
+            } else if self.notice.is_some_and(|t| t.elapsed().as_millis() < 1900)
+                && !self.status.is_empty()
+            {
+                let width = (r - left - 28).min(454);
+                if width > 120 {
+                    g.soft(r - width - 12, bottom - 44, width, 30, BASE);
+                    g.block(r - width - 12, bottom - 42, 3, 26, ACCENT);
+                    g.text(
+                        r - width,
+                        bottom - 38,
+                        TEXT,
+                        &short(&self.status, ((width - 20) / 8) as usize),
+                    );
+                }
+            }
         }
         if self.field == Some(input::Field::Command) {
             self.buttons.clear();

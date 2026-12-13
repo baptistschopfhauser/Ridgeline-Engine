@@ -25,6 +25,25 @@ Use `View wireframe` (CPU), `View normals` (face normals), `View unlit` or `View
 
 In `Physics playground`, try `Drop bounce high` (75%), soft (30%) or off. Use `Drop collision group 1` through 8 independently of editor layers. The solver sweeps falling boxes against oriented boxes using 15 separating axes. It handles vertical drops onto slopes. Sliding and horizontal rigid body motion remain open.
 
+## Navigation and keys
+
+- Save views with Ctrl+1, Ctrl+2 and Ctrl+3. Use at least two slots with matching projection. Run `Camera path` for a three-second transition between each pair. Esc stops playback. Paths interpolate manually placed views and can pass through geometry. Slots last for this session.
+- Use `Camera collision toggle` for sphere sweeps against visible collision triangles during free flight and orbit. On contact the orbit center shifts to keep the eye outside the surface.
+- Run `Second viewport`. Right-click a point to center the top view. Scroll over it to zoom around the pointer. Left-click to select. Close and reopen to match the main camera center.
+- Right-click an Outliner row to focus, duplicate, lock, hide, isolate, show all, snap or mark. Hover the toolbar for hints. Recent status changes appear above the viewport footer.
+- Run `Bind WREX` for W move, R scale, E rotate and X reset. `Bind QWER` restores the defaults. Supply four unique letters in that order. F, I, J, K, L, O and U are reserved. These bindings stay in the project layout and leave Play and free flight controls unchanged.
+
+## Material examples
+
+In Wiring, paste or type `u4 t0,30,-25,10 w1 #123854 #6bded3 m3,4,2 o5`. The transform takes a zero-based UV input, degrees and two signed offsets in hundredths of a tile. Rotation is around the UV origin. Waves provides a static mask. Both nodes support rewiring, texture baking and WGSL source export.
+
+- `Material environment refraction toggle` samples the sky gradient using a fixed refractive index of 1.5. Objects behind the surface are not visible through it.
+- `Material thin scattering toggle` adds approximate warm backlighting for thin materials.
+- `Material area quality cycle` switches between 1, 4 and 16 area-light samples per material. The default is 4.
+- `Material metrics` reports distinct scene graphs, resident baked textures and selected material settings. Counts refer to textures and graphs, not compiled shader permutations.
+
 ## Asset recovery
 
-The editor stores checksummed entries in `project-data/.studio/derived-v1` using atomic replacement. A cached mesh can survive a malformed source edit across restarts. Keep originals for export and recovery of missing files. Entries above 16 MiB and assets above 1.4 million pixels or scalar values are skipped. There is no automatic eviction.
+The editor keeps source copies in `project-data/.studio/derived-v1/sources` after successful imports, including files too large for the decoded cache. Run `Restore missing scene assets` to recreate referenced meshes, base textures and normal maps in the assets folder with content-based names. The editor verifies the hash and parses the backup before writing. It never replaces existing files. Move broken originals out of assets before refreshing. Backups cannot restore files lost before the first successful import. The 32 MiB source limit still applies.
+
+Decoded entries use checksums and atomic replacement. The 16 MiB entry and 1.4 million pixel or scalar limits apply only to decoded entries. There is no automatic eviction. Source copies consume disk space even after deleting originals. Keep separate backups before clearing the cache.

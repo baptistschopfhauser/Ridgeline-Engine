@@ -29,6 +29,9 @@ impl Kind {
 #[serde(default)]
 pub struct Finish {
     pub coat: bool,
+    pub transmission: bool,
+    pub scatter: bool,
+    pub quality: u8,
     pub anisotropic: bool,
     pub roughness: f32,
     pub metallic: f32,
@@ -44,6 +47,9 @@ impl Default for Finish {
     fn default() -> Self {
         Self {
             coat: false,
+            transmission: false,
+            scatter: false,
+            quality: 1,
             anisotropic: false,
             roughness: 0.45,
             metallic: 0.,
@@ -59,7 +65,8 @@ impl Default for Finish {
 }
 impl Finish {
     pub fn valid(self) -> bool {
-        (0.04..=1.).contains(&self.roughness)
+        self.quality <= 2
+            && (0.04..=1.).contains(&self.roughness)
             && (0.0..=1.).contains(&self.metallic)
             && (0.0..=1.).contains(&self.ao)
             && (0.0..=64.).contains(&self.emission)
@@ -164,8 +171,28 @@ pub(crate) fn illuminate(
                     + m.metallic * environment * (1. - fresnel));
         t.add[i] = environment * fresnel * m.ao * (1. - m.roughness);
     }
+    // Air to dielectric (IOR 1.5). Sample the same analytic environment
+    // as reflections. This does not read the framebuffer behind the object.
+    if m.transmission {
+        let eta = 1. / 1.5;
+        let cos_t = (1. - eta * eta * (1. - nv * nv)).max(0.).sqrt();
+        let refracted_y = -eta * v[1] + (eta * nv - cos_t) * n[1];
+        let blend = 0.9 * (1. - fresnel) * (1. - m.metallic);
+        let sky = (0.5 + refracted_y / (0.18 + 1.6 * m.roughness)).clamp(0., 1.);
+        for (i, c) in [0.46, 0.65, 0.98].into_iter().enumerate() {
+            t.mul[i] += blend * (0.035 + sky * c + m.emission - t.mul[i]);
+        }
+    }
     let mut add = |l: V, energy: V| {
         let nl = dot(n, l);
+        // Thin-surface wrap and warm backlight for leaves and fabric.
+        if m.scatter {
+            let back = (-nl).max(0.);
+            let wrap = (nl + 0.35).clamp(0., 0.35);
+            for (i, tint) in [1., 0.55, 0.35].into_iter().enumerate() {
+                t.mul[i] += energy[i] * tint * (0.42 * back + 0.12 * wrap) * (1. - m.metallic) / PI;
+            }
+        }
         if nl <= 0. {
             return;
         }
@@ -203,10 +230,14 @@ pub(crate) fn illuminate(
             add(lamp.dir.map(|x| -x), lamp.color);
             continue;
         }
-        let samples = if lamp.kind == Kind::Area { 4 } else { 1 };
+        let samples = if lamp.kind == Kind::Area {
+            [1, 4, 16][usize::from(m.quality.min(2))]
+        } else {
+            1
+        };
         for j in 0..samples {
             let mut delta: V = std::array::from_fn(|i| lamp.p[i] - pos[i]);
-            if samples > 1 {
+            if samples == 4 {
                 delta[0] += if j & 1 == 0 {
                     lamp.radius
                 } else {
@@ -217,6 +248,9 @@ pub(crate) fn illuminate(
                 } else {
                     -lamp.radius
                 };
+            } else if samples == 16 {
+                delta[0] += (j % 4) as f32 * (2. * lamp.radius / 3.) - lamp.radius;
+                delta[2] += (j / 4) as f32 * (2. * lamp.radius / 3.) - lamp.radius;
             }
             let l = unit(delta);
             let angle = -dot(l, lamp.dir);
@@ -267,4 +301,27 @@ pub(crate) fn sphere() -> crate::assets::Mesh {
         size: [1.; 3],
         embedded: None,
     }
+}
+
+#[test]
+fn thin_surface_and_glass() {
+    let eval = |m| illuminate(m, &[], 0., [0.; 3], [0., -1., 0.], [0., -1., 0.], 1.).mul;
+    let plain = eval(Finish::default());
+    let leaf = eval(Finish {
+        scatter: true,
+        ..Default::default()
+    });
+    let glass = eval(Finish {
+        transmission: true,
+        ..Default::default()
+    });
+    assert!(leaf[0] > plain[0] && leaf[0] > leaf[2]);
+    assert!(glass[2] > glass[0] && glass[2] > plain[2]);
+    assert!(
+        !Finish {
+            quality: 3,
+            ..Default::default()
+        }
+        .valid()
+    );
 }

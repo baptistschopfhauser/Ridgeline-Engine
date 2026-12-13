@@ -1,6 +1,6 @@
 # Ridgeline Engine
 
-[Editor tools and controls](TOOLS.md) covers selection, snapping, the material canvas, physics and cache recovery.
+[Editor tools and controls](TOOLS.md) covers camera paths, remapping, the second viewport, material effects and source recovery.
 
 ## Neon Courier | Third-person showcase
 

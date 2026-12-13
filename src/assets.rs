@@ -1,5 +1,6 @@
 #[path = "derived.rs"]
 mod derived;
+pub use derived::restore as restore_sources;
 use flate2::read::ZlibDecoder;
 use sha2::{Digest, Sha256};
 use std::{
@@ -123,6 +124,7 @@ impl Library {
                 lib.duplicates += 1;
                 continue;
             }
+            let original = id.clone();
             let (data, preview) = if let Some(item) =
                 cache.remove(&id).filter(|x| ext(&x.path) == ext(&path))
             {
@@ -173,6 +175,12 @@ impl Library {
             if used > 256 * 1024 * 1024 {
                 lib.errors.push("256 MiB cache limit".into());
                 break;
+            }
+            if original == id
+                && let Some(dir) = disk
+                && let Err(e) = derived::backup(dir, &id, &ext(&path), &bytes)
+            {
+                lib.errors.push(format!("Source backup {name}: {e}"));
             }
             lib.bytes = used;
 

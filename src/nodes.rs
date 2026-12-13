@@ -4,7 +4,7 @@ use openworld_engine::graph::{Graph, Node, Node::*};
 type P = [i32; 2];
 fn inputs(n: Node) -> Vec<u8> {
     match n {
-        Noise(i) | Checker(i) | Bands(i) | Output(i) => vec![i],
+        Transform(i, ..) | Waves(i) | Noise(i) | Checker(i) | Bands(i) | Output(i) => vec![i],
         Mix(a, b, t) => vec![a, b, t],
         _ => vec![],
     }
@@ -12,7 +12,18 @@ fn inputs(n: Node) -> Vec<u8> {
 pub fn connect(graph: &Graph, src: u8, dst: usize, port: usize) -> Result<Graph, String> {
     let mut next = graph.clone();
     let input = match (next.nodes.get_mut(dst), port) {
-        (Some(Noise(k) | Checker(k) | Bands(k) | Output(k) | Mix(k, _, _)), 0) => k,
+        (
+            Some(
+                Transform(k, ..)
+                | Waves(k)
+                | Noise(k)
+                | Checker(k)
+                | Bands(k)
+                | Output(k)
+                | Mix(k, _, _),
+            ),
+            0,
+        ) => k,
         (Some(Mix(_, k, _)), 1) => k,
         (Some(Mix(_, _, k)), 2) => k,
         _ => return Err("Choose an input socket".into()),
@@ -200,6 +211,8 @@ impl Studio {
             let width = b.width();
             let name = match n {
                 UV(_) => "UV",
+                Transform(..) => "Transform",
+                Waves(_) => "Waves",
                 Noise(_) => "Noise",
                 Checker(_) => "Checker",
                 Bands(_) => "Bands",

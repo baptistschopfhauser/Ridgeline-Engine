@@ -12,6 +12,7 @@ pub(super) struct Flight {
     pub anchor: Option<(i32, i32)>,
     pub pitch: f64,
     pub speed: f64,
+    pub path: Option<f64>,
     velocity: [f64; 3],
     views: [Option<View>; 3],
 }
@@ -21,6 +22,7 @@ impl Default for Flight {
             anchor: None,
             pitch: 0.6_f64.asin(),
             speed: 18.,
+            path: None,
             velocity: [0.; 3],
             views: [None; 3],
         }
@@ -114,6 +116,16 @@ impl Studio {
         self.fly.pitch = (self.fly.pitch + (y - b) as f64 * sensitivity).clamp(-1.54, 1.54);
         let d = self.distance();
         if self.layout.orbit {
+            if self.layout.collide && self.frame.perspective {
+                let next = self.forward();
+                let eye = std::array::from_fn(|i| self.center[i] - d * old[i]);
+                let delta = std::array::from_fn(|i| d * (old[i] - next[i]));
+                let t =
+                    openworld_engine::render::camera_cast(&self.scene, &self.lib, eye, delta, 0.18);
+                for (v, change) in self.center.iter_mut().zip(delta) {
+                    *v += (t - 1.) * change;
+                }
+            }
             self.repaint = true;
             return;
         }
@@ -153,9 +165,7 @@ impl Studio {
         let delta = self.fly.velocity.map(|v| v * dt);
         let eye = std::array::from_fn(|i| self.center[i] - self.distance() * f[i]);
         let t = if self.layout.collide {
-            self.scene
-                .cast_boxes(eye, delta, 0.18, None)
-                .map_or(1., |(_, t)| (t - 0.0001).max(0.))
+            openworld_engine::render::camera_cast(&self.scene, &self.lib, eye, delta, 0.18)
         } else {
             1.
         };
@@ -165,7 +175,43 @@ impl Studio {
         self.keep_above_ground(self.perf.output.1);
         self.repaint = true;
     }
+    pub(super) fn path_step(&mut self, dt: f64) {
+        let Some(time) = self.fly.path else { return };
+        let views: Vec<_> = self.fly.views.iter().flatten().copied().collect();
+        if views.len() < 2 || views.iter().any(|v| v.perspective != views[0].perspective) {
+            self.status = "Save at least two views with matching projection (Ctrl+1/2/3)".into();
+            self.fly.path = None;
+            return;
+        }
+        let phase = (time + dt) / 3.;
+        let i = (phase as usize).min(views.len() - 2);
+        let (a, b) = (views[i], views[i + 1]);
+        let u = (phase - i as f64).min(1.);
+        let t = u * u * (3. - 2. * u);
+        let mix = |x: f64, y: f64| x + (y - x) * t;
+        let diff = b.angle - a.angle;
+        self.angle = a.angle + diff.sin().atan2(diff.cos()) * t;
+        self.fly.pitch = mix(a.pitch, b.pitch);
+        self.zoom = mix(a.zoom, b.zoom);
+        self.center = std::array::from_fn(|k| mix(a.center[k], b.center[k]));
+        self.frame.perspective = a.perspective;
+        self.repaint = true;
+        self.fly.path = (u < 1. || i + 2 < views.len()).then_some(time + dt);
+        self.status = if self.fly.path.is_some() {
+            "Camera path   Esc to stop"
+        } else {
+            "Camera path complete"
+        }
+        .into();
+    }
     pub(super) fn view_key(&mut self, k: u32, ctrl: bool) -> bool {
+        if self.fly.path.is_some() && (k == 27 || (49..=51).contains(&k)) {
+            self.fly.path = None;
+            if k == 27 {
+                self.status = "Camera path stopped".into();
+                return true;
+            }
+        }
         if self.runtime.is_none() && self.fly.anchor.is_some() {
             if k == 27 {
                 self.fly.anchor = None;
@@ -265,4 +311,49 @@ fn smooth_camera_accelerates_and_coasts() {
     assert!(norm(first) > 0. && top > norm(first) && top < a.fly.speed);
     a.flight_step(0., 0., 0., 0.02, false);
     assert!(norm(a.fly.velocity) < top);
+}
+
+#[test]
+fn camera_path_short_turn_and_stop() {
+    let mut a = Studio::new(super::Scene::default());
+    a.angle = 350f64.to_radians();
+    a.center = [0.; 3];
+    a.view_key(49, true);
+    a.angle = 10f64.to_radians();
+    a.center = [12.; 3];
+    a.view_key(51, true);
+    a.act(super::Action::CameraPath);
+    a.path_step(1.5);
+    assert_eq!(a.center, [6.; 3]);
+    assert!(a.angle.cos() > 0.99999);
+    a.path_step(1.5);
+    assert!(a.fly.path.is_none());
+    assert_eq!(a.center, [12.; 3]);
+    a.act(super::Action::CameraPath);
+    assert!(a.view_key(27, false));
+    assert!(a.fly.path.is_none());
+}
+
+#[test]
+fn orbit_clips_against_rotated_wall() {
+    let mut a = Studio::new(super::Scene::default());
+    a.perf.output = (800, 400);
+    a.zoom = 50.;
+    a.frame.perspective = true;
+    a.layout.orbit = true;
+    a.layout.collide = true;
+    a.layout.sensitivity = 0;
+    a.angle = 0.;
+    a.fly.pitch = 0.;
+    a.center = [0.; 3];
+    a.scene.objects.truncate(1);
+    let wall = &mut a.scene.objects[0];
+    wall.position = [-4., 0., 5.];
+    wall.scale = [0.1, 10., 30.];
+    wall.rotation = 5.;
+    wall.surface.collision = true;
+    a.fly.anchor = Some((0, 0));
+    a.look(393, 0);
+    let eye = a.center[0] - a.distance() * a.forward()[0];
+    assert!((-5.0..-3.0).contains(&eye), "{eye}");
 }

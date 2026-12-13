@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum Node {
     UV(u8),
+    // Source, rotation in degrees, offsets in hundredths of a tile.
+    Transform(u8, i16, i16, i16),
+    Waves(u8),
     Noise(u8),
     Bands(u8),
     Checker(u8),
@@ -33,6 +36,8 @@ impl Graph {
             .iter()
             .map(|n| match n {
                 UV(s) => format!("u{s}"),
+                Transform(k, a, x, y) => format!("t{k},{a},{x},{y}"),
+                Waves(k) => format!("w{k}"),
                 Noise(k) => format!("n{k}"),
                 Bands(k) => format!("b{k}"),
                 Checker(k) => format!("c{k}"),
@@ -55,6 +60,15 @@ impl Graph {
             let num = |s: &str| s.parse::<u8>().map_err(|_| err());
             let node = match op {
                 "u" => UV(num(body)?),
+                "w" => Waves(num(body)?),
+                "t" => {
+                    let args: Vec<_> = body.split(',').collect();
+                    let [k, a, x, y] = args[..] else {
+                        return Err(err());
+                    };
+                    let signed = |s: &str| s.parse::<i16>().map_err(|_| err());
+                    Transform(num(k)?, signed(a)?, signed(x)?, signed(y)?)
+                }
                 "n" => Noise(num(body)?),
                 "b" => Bands(num(body)?),
                 "c" => Checker(num(body)?),
@@ -113,8 +127,12 @@ impl Graph {
                 }
             };
             let ty = match node {
+                Transform(k, _, _, _) if self.version == 2 => {
+                    check(k, Port::Uv)?;
+                    Port::Uv
+                }
                 UV(s) if (1..=64).contains(&s) => Port::Uv,
-                Noise(k) | Bands(k) | Checker(k) => {
+                Waves(k) | Noise(k) | Bands(k) | Checker(k) => {
                     check(k, Port::Uv)?;
                     Port::Scalar
                 }
@@ -145,6 +163,16 @@ impl Graph {
         for (i, n) in self.nodes.iter().copied().enumerate() {
             let expr = match n {
                 UV(s) => format!("uv * {s}.0"),
+                Transform(k, a, x, y) => {
+                    let (s, c) = (a as f32).to_radians().sin_cos();
+                    format!(
+                        "mat2x2<f32>({c:?}, {s:?}, {:?}, {c:?}) * n{k} + vec2<f32>({x}.0, {y}.0) / 100.0",
+                        -s
+                    )
+                }
+                Waves(k) => {
+                    format!("0.5 + 0.5 * sin(n{k}.x * 6.2831855 + sin(n{k}.y * 6.2831855))")
+                }
                 Noise(k) => format!(
                     "fract(sin(dot(floor(n{k} * 8.0), vec2<f32>(12.9898,78.233))) * 43758.547)"
                 ),
@@ -167,6 +195,14 @@ impl Graph {
     pub fn bake(&self) -> Result<Texture, String> {
         self.validate()?;
         use Node::*;
+        let rotations: Vec<_> = self
+            .nodes
+            .iter()
+            .map(|n| match n {
+                Transform(_, a, _, _) => (*a as f32).to_radians().sin_cos(),
+                _ => (0., 1.),
+            })
+            .collect();
         let mut rgb = Vec::with_capacity(128 * 128);
         for y in 0..128 {
             for x in 0..128 {
@@ -178,22 +214,35 @@ impl Graph {
                             (127.5 - y as f32) * s as f32 / 128.,
                             0.,
                         ],
-                        Noise(k) | Bands(k) | Checker(k) => {
+                        Transform(k, _, x, y) => {
+                            let [u, w, _] = v[k as usize];
+                            let (s, c) = rotations[i];
+                            [
+                                u * c - w * s + x as f32 / 100.,
+                                u * s + w * c + y as f32 / 100.,
+                                0.,
+                            ]
+                        }
+                        Waves(k) | Noise(k) | Bands(k) | Checker(k) => {
                             let [u, w, _] = v[k as usize];
                             let f = match n {
+                                Waves(_) => {
+                                    let tau = std::f32::consts::TAU;
+                                    0.5 + 0.5 * (u * tau + (w * tau).sin()).sin()
+                                }
                                 Noise(_) => {
                                     (((u * 8.).floor() * 12.9898 + (w * 8.).floor() * 78.233).sin()
                                         * 43758.547)
                                         .rem_euclid(1.)
                                 }
                                 Bands(_) => {
-                                    if (u + w).fract() < 0.5 {
+                                    if (u + w).rem_euclid(1.) < 0.5 {
                                         0.
                                     } else {
                                         1.
                                     }
                                 }
-                                _ => (u.floor() + w.floor()) % 2.,
+                                _ => (u.floor() + w.floor()).rem_euclid(2.),
                             };
                             [f; 3]
                         }
@@ -254,4 +303,18 @@ fn layered_graph_roundtrip() {
     ] {
         assert!(Graph::parse_wiring(bad).is_err());
     }
+}
+
+#[test]
+fn transformed_tiles() {
+    let line = "u1 t0,90,-100,0 c1 #ffffff #000000 m3,4,2 o5";
+    let g = Graph::parse_wiring(line).unwrap();
+    assert_eq!(g.wiring(), line);
+    assert!(g.wgsl().unwrap().contains("mat2x2"));
+    assert!(g.bake().unwrap().rgb.iter().all(|v| *v == 0xffffffff));
+    let waves = Graph::parse_wiring(&line.replace("c1", "w1")).unwrap();
+    let tex = waves.bake().unwrap();
+    assert_ne!(tex.rgb[0], tex.rgb[64]);
+    assert!(waves.wgsl().unwrap().contains("sin("));
+    assert!(Graph::parse_wiring(&line.replace("t0", "t1")).is_err());
 }
