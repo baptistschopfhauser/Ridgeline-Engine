@@ -55,6 +55,9 @@ impl Studio {
         }
     }
     pub(super) fn right_press(&mut self, x: i32, y: i32) {
+        if self.board.open {
+            return;
+        }
         if self.runtime.as_ref().and_then(|rt| rt.street()).is_some()
             && x >= self.left
             && y >= self.top

@@ -25,6 +25,7 @@ pub enum Field {
     Number(usize),
 }
 pub struct Drag {
+    pub copy: bool,
     pub base: Object,
     pub basis: super::widget::Basis,
     pub last_angle: f64,
@@ -156,6 +157,7 @@ impl Studio {
                 return;
             }
             self.drag = Some(Drag {
+                copy: false,
                 x,
                 y,
                 axis,
@@ -169,6 +171,12 @@ impl Studio {
         }
     }
     pub fn shortcut(&mut self, k: u32, shift: bool) -> bool {
+        if self.board.open {
+            if k == 27 || k == 0xff1b {
+                self.act(Action::Board);
+            }
+            return true;
+        }
         if self.field.is_some() || self.inspect.is_some() || self.runtime.is_some() {
             return false;
         }
@@ -199,6 +207,13 @@ impl Studio {
         true
     }
     pub fn motion(&mut self, x: i32, y: i32, lift: bool) {
+        if self.board.open {
+            self.board.motion(x, y);
+            return;
+        }
+        if self.trace_region(x, y) {
+            return;
+        }
         if self.layout.right_drag {
             self.layout.inspector = self.layout.window.0 - x;
             self.layout.inspector = self.layout.right();
@@ -254,13 +269,34 @@ impl Studio {
         let snap = |v: f64| (v / self.step).round() * self.step;
         let pixels = (x - d.x - y + d.y) as f64;
         let along = d.axis.map_or(pixels / self.zoom, |axis| {
-            let [u, v] = d.basis.direction(axis);
+            let [u, v] = d.basis.direction(axis % 3);
             dx * u + dz * v
         });
         match self.tool {
             Tool::Move => {
                 if let Some(i) = d.axis {
-                    next.position[i] += snap(along)
+                    let axes = if self.layout.local_axes {
+                        d.base.axes()
+                    } else {
+                        [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
+                    };
+                    let mut amount = [0.; 3];
+                    if i < 3 {
+                        amount[i] = snap(along);
+                    } else {
+                        let (a, b) = ((i + 1) % 3, (i + 2) % 3);
+                        let [u, v] = d.basis.axes[a];
+                        let [l, m] = d.basis.axes[b];
+                        let det = u * m - v * l;
+                        if det.abs() < 0.01 {
+                            return;
+                        }
+                        amount[a] = snap((dx * m - dz * l) / det);
+                        amount[b] = snap((dz * u - dx * v) / det);
+                    }
+                    next.position = std::array::from_fn(|j| {
+                        d.pos[j] + (0..3).map(|k| axes[k][j] * amount[k]).sum::<f64>()
+                    });
                 } else {
                     next.position = std::array::from_fn(|i| d.pos[i] + snap(delta[i]))
                 }
@@ -297,8 +333,35 @@ impl Studio {
                 .rem_euclid(360.);
             }
         }
+        if self.tool != Tool::Move && d.base.surface.pivot.is_some() {
+            let before = d.base.pivot_world();
+            let after = next.pivot_world();
+            for i in 0..3 {
+                next.position[i] += before[i] - after[i];
+            }
+        }
         if next.position.iter().any(|a| a.abs() > 1e9) || self.scene.objects[self.sel] == next {
             return;
+        }
+        if !d.started && d.copy {
+            if self.scene.objects.len() >= 2000 {
+                return;
+            }
+            let Some(id) = self
+                .scene
+                .objects
+                .iter()
+                .map(|o| o.id)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+            else {
+                return;
+            };
+            d.base.id = id;
+            next.id = id;
+            d.base.name = format!("{} copy", d.base.name.chars().take(40).collect::<String>());
+            next.name.clone_from(&d.base.name);
         }
         if !d.started {
             if self.history.len() == 64 {
@@ -306,7 +369,22 @@ impl Studio {
             }
             self.history.push(self.scene.clone());
             self.redo.clear();
+            if d.copy {
+                self.sel = self.scene.objects.len();
+                self.scene.objects.push(d.base.clone());
+                self.marked.clear();
+            }
             d.started = true;
+        }
+        if !d.copy && self.tool == Tool::Move && self.marked.contains(&d.base.id) {
+            let delta: [f64; 3] = std::array::from_fn(|i| next.position[i] - d.base.position[i]);
+            let source = self.history.last().unwrap();
+            for (o, base) in self.scene.objects.iter_mut().zip(&source.objects) {
+                if self.marked.contains(&o.id) && !o.surface.locked && !o.surface.hidden {
+                    o.position =
+                        std::array::from_fn(|i| (base.position[i] + delta[i]).clamp(-1e9, 1e9));
+                }
+            }
         }
         self.scene.objects[self.sel] = next;
         self.repaint = true;

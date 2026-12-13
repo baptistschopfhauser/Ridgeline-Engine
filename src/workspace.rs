@@ -3,6 +3,8 @@ const CONFIG: &str = "project-data/.studio/layout.json";
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Layout {
     #[serde(default)]
+    pub local_axes: bool,
+    #[serde(default)]
     pub favorites: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub sensitivity: u8,
@@ -35,6 +37,7 @@ fn default_inspector() -> i32 {
 impl Default for Layout {
     fn default() -> Self {
         Self {
+            local_axes: false,
             favorites: Default::default(),
             sensitivity: 0,
             orbit: false,
@@ -156,13 +159,25 @@ impl Studio {
             ("Clear normal map", Normal(None)),
             ("Material clear coat toggle", Coat),
             ("Material anisotropy toggle", Anisotropic),
+            ("Node canvas", Board),
             ("Material graph", Dock(3)),
+            ("Local axes toggle   Move", LocalAxes),
             ("Camera collision toggle", CameraCollision),
             ("Camera cinematic acceleration", Smooth),
             #[cfg(windows)]
             ("Reload D3D11 tile shader", ReloadTiles),
             ("Sun shadows   Toggle cascades", SunShadows),
+            ("View lit", Diagnostic(0)),
+            ("View unlit", Diagnostic(1)),
+            ("View normals", Diagnostic(2)),
+            ("View wireframe", Diagnostic(3)),
+            ("View shader cost estimate", Diagnostic(4)),
+            ("Snap pivot to nearest vertex", VertexSnap),
+            ("Snap to mesh below", MeshSnap),
             ("Collision debug view", CollisionView),
+            ("Drop bounce off", Rebound(0)),
+            ("Drop bounce soft", Rebound(30)),
+            ("Drop bounce high", Rebound(75)),
             ("Snap to surface below", GroundSnap),
             ("Camera sensitivity cycle", Sensitivity),
             ("Orbit selection toggle", Orbit),
@@ -179,6 +194,7 @@ impl Studio {
             ("Show all objects", ShowAll),
             ("Mark object for group edit", Mark),
             ("Clear marked objects", ClearMarks),
+            ("Remove from collection", Uncollect),
             ("Align marked objects on X", Align(0)),
             ("Align marked objects on Y", Align(1)),
             ("Align marked objects on Z", Align(2)),
@@ -202,6 +218,52 @@ impl Studio {
         .filter(|(label, _)| label.to_lowercase().contains(&needle))
         .map(|(label, a)| (label.to_string(), a))
         .collect();
+        if needle == "pivot" || needle.starts_with("pivot ") {
+            entries.insert(
+                0,
+                (
+                    if needle == "pivot" {
+                        "Pivot reset / type pivot X Y Z".to_string()
+                    } else {
+                        format!("Set {needle}")
+                    },
+                    Pivot,
+                ),
+            );
+        }
+        if let Some(label) = needle.strip_prefix("collect ")
+            && !label.trim().is_empty()
+        {
+            entries.insert(
+                0,
+                (format!("Assign collection / {}", label.trim()), Collect),
+            );
+        }
+        let mut names = std::collections::BTreeSet::new();
+        for (i, o) in self.scene.objects.iter().enumerate() {
+            let name = &o.surface.collection;
+            if !name.is_empty() && names.insert(name) {
+                let title = format!("Collection   {name}");
+                if title.to_lowercase().contains(&needle) {
+                    entries.push((title, RecallCollection(i)));
+                }
+            }
+        }
+        for i in 0..8 {
+            for (label, action) in [
+                ("Drop collision group", CollisionGroup(i)),
+                ("Assign layer", SetLayer(i)),
+                ("Select layer", RecallLayer(i)),
+                ("Toggle layer", ToggleLayer(i)),
+                ("Save group", SaveGroup(i)),
+                ("Recall group", RecallGroup(i)),
+            ] {
+                let name = format!("{label} {}", i + 1);
+                if name.to_lowercase().contains(&needle) {
+                    entries.push((name, action));
+                }
+            }
+        }
         if !needle.is_empty() {
             entries.extend(
                 self.scene

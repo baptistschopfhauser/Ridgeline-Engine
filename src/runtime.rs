@@ -384,36 +384,40 @@ fn drop_boxes(scene: &mut Scene, speeds: &mut std::collections::BTreeMap<u32, f6
         .map(|(i, _)| i)
         .collect();
     order.sort_by(|&a, &b| scene.objects[a].position[1].total_cmp(&scene.objects[b].position[1]));
+    use crate::support::Bounds;
+    let mut bounds: Vec<_> = scene.objects.iter().map(Bounds::new).collect();
     for i in order {
         let o = &scene.objects[i];
-        let half = o.scale[1] * 0.5;
-        let bottom = o.position[1] - half;
         let speed = speeds.entry(o.id).or_default();
         *speed -= 9.81 * STEP;
-        let next = bottom + *speed * STEP;
-        let mut floor: f64 = 0.;
-        for p in &scene.objects {
-            if p.parent.is_some()
-                || !p.surface.collision
-                || !matches!(p.behavior, Behavior::Static | Behavior::Drop)
-                || p.id == o.id
-            {
-                continue;
-            }
-            let top = p.position[1] + p.scale[1] * 0.5;
-            if top <= bottom + 1e-7
-                && top > floor
-                && [0, 2].into_iter().all(|k| {
-                    (o.position[k] - p.position[k]).abs() < (o.scale[k] + p.scale[k]) * 0.5
-                })
-            {
-                floor = top;
+        let next = o.position[1] + *speed * STEP;
+        let mut floor = bounds[i].floor();
+        if o.surface.collision {
+            for (j, p) in scene.objects.iter().enumerate() {
+                if i == j
+                    || p.parent.is_some()
+                    || !p.surface.collision
+                    || p.surface.collision_group != o.surface.collision_group
+                    || !matches!(p.behavior, Behavior::Static | Behavior::Drop)
+                {
+                    continue;
+                }
+                if let Some(y) = bounds[i].support(&bounds[j])
+                    && y <= o.position[1] + 1e-7
+                {
+                    floor = floor.max(y);
+                }
             }
         }
         if next <= floor {
-            *speed = 0.;
+            *speed = if *speed < -0.5 {
+                -*speed * f64::from(o.surface.rebound) / 100.
+            } else {
+                0.
+            };
         }
-        scene.objects[i].position[1] = half + next.max(floor);
+        scene.objects[i].position[1] = next.max(floor);
+        bounds[i] = Bounds::new(&scene.objects[i]);
     }
 }
 pub fn playground() -> Scene {
@@ -452,4 +456,45 @@ fn stack_and_fast_drop() {
     rt.step(&Input::default(), 0.);
     assert_eq!(rt.scene.objects[1].position[1], 1.5);
     assert_eq!(s.objects[1].position[1], 4.);
+}
+
+#[test]
+fn slope_tunnel_and_rebound_replay() {
+    let mut reference = None;
+    for fps in [30, 60, 144] {
+        let mut s = playground();
+        s.objects.truncate(2);
+        s.objects[0].position[1] = 2.;
+        s.objects[0].tilt[1] = 30.;
+        s.objects[1].position[1] = 12.;
+        let mut r = Runtime::new(&s);
+        r.falling.insert(s.objects[1].id, -1500.);
+        let mut bounce = Runtime::new(&s);
+        bounce.scene.objects[1].surface.rebound = 75;
+        let mut group = Runtime::new(&s);
+        group.scene.objects[1].surface.collision_group = 1;
+        let mut peak = 0f64;
+        for frame in 0..fps * 4 {
+            for _ in frame * 60 / fps..(frame + 1) * 60 / fps {
+                for sim in [&mut r, &mut bounce, &mut group] {
+                    sim.step(&Input::default(), 0.);
+                }
+                peak = peak.max(bounce.falling[&s.objects[1].id]);
+            }
+        }
+        let top = 3. + 0.25 / 30f64.to_radians().cos() + 30f64.to_radians().tan();
+        let result = [
+            r.scene.objects[1].position[1],
+            bounce.scene.objects[1].position[1],
+            peak,
+            group.scene.objects[1].position[1],
+        ];
+        assert!((result[0] - top).abs() < 1e-8);
+        assert!(peak > 5.);
+        assert_eq!(result[3], 1.);
+        if let Some(previous) = reference {
+            assert_eq!(result, previous);
+        }
+        reference = Some(result);
+    }
 }

@@ -23,6 +23,7 @@ pub mod racing;
 pub mod render;
 pub mod runtime;
 pub mod starter;
+mod support;
 use runtime::{Behavior, Game};
 fn default_rate() -> f64 {
     90.
@@ -38,6 +39,18 @@ pub const EARTH_TEST_OFFSET: f64 = 6_378_137.0;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Surface {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "zero_byte")]
+    pub rebound: u8,
+    #[serde(default, skip_serializing_if = "zero_byte")]
+    pub collision_group: u8,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub collection: String,
+    #[serde(default, skip_serializing_if = "zero_byte")]
+    pub layer: u8,
+    #[serde(default, skip_serializing_if = "zero_byte")]
+    pub groups: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
@@ -51,9 +64,18 @@ pub struct Surface {
     pub uv: [f32; 2],
     pub collision: bool,
 }
+fn zero_byte(v: &u8) -> bool {
+    *v == 0
+}
 impl Default for Surface {
     fn default() -> Self {
         Self {
+            pivot: None,
+            rebound: 0,
+            collision_group: 0,
+            collection: String::new(),
+            layer: 0,
+            groups: 0,
             normal: None,
             locked: false,
             hidden: false,
@@ -131,6 +153,21 @@ impl Default for Scene {
 
 impl Object {
     /// Conservative local bounds for X/Z tilt, followed by exact yaw in the footprint test.
+    pub fn axes(&self) -> [[f64; 3]; 3] {
+        support::Bounds::new(self).axes
+    }
+    pub fn pivot_world(&self) -> [f64; 3] {
+        let Some(p) = self.surface.pivot else {
+            return self.position;
+        };
+        let axes = self.axes();
+        std::array::from_fn(|i| {
+            self.position[i]
+                + (0..3)
+                    .map(|k| axes[k][i] * p[k] * self.scale[k])
+                    .sum::<f64>()
+        })
+    }
     pub fn collision_size(&self) -> [f64; 3] {
         if self.tilt == [0.; 2] {
             return self.scale;
@@ -210,7 +247,15 @@ impl Scene {
             || (self.game.bay && self.version != 3)
             || self.objects.len() > 2_000
             || self.objects.iter().any(|o| {
-                o.id == 0
+                o.surface
+                    .pivot
+                    .is_some_and(|p| p.iter().any(|v| !v.is_finite() || v.abs() > 100.))
+                    || o.surface.collection.len() > 96
+                    || o.surface.collection.chars().any(char::is_control)
+                    || o.surface.rebound > 100
+                    || o.surface.collision_group > 7
+                    || o.surface.layer > 7
+                    || o.id == 0
                     || !ids.insert(o.id)
                     || o.name.len() > 200
                     || !o.rate.is_finite()

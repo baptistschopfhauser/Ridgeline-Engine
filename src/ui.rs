@@ -44,6 +44,10 @@ impl Studio {
         if w < 32 || h < 32 {
             return;
         }
+        if self.board.open {
+            self.draw_board(&g, w, h);
+            return;
+        }
         self.log_status();
         let play = self.runtime.is_some();
         if !play && (w < 920 || h < 580) {
@@ -152,6 +156,9 @@ impl Studio {
         }
         self.frame.present(&self.perf.presentation, &g, left, top);
         self.widget_image(&g);
+        if let Some(r) = &self.region {
+            r.draw(&g);
+        }
         if self.frame.shadow_overflow && !self.standalone {
             g.soft(left + 12, bottom - 72, 300, 26, BASE);
             g.text(
@@ -913,9 +920,13 @@ impl Studio {
                 9,
                 99 + 31 * (i - self.scroll) as i32,
                 left - 20,
-                &format!("{icon}    {}", short(&o.name, ((left - 83) / 7) as usize)),
+                &format!(
+                    "{icon} {}  {}",
+                    o.surface.layer + 1,
+                    short(&o.name, ((left - 83) / 7) as usize)
+                ),
                 Select(i),
-                i == self.sel,
+                i == self.sel || self.marked.contains(&o.id),
             )
         }
         button(9, bottom - 40, 83, "Reset view", Home, false);
@@ -1287,6 +1298,9 @@ impl Studio {
                         GraphEdit(i as u8),
                         graph.is_some_and(|g| g.version == 1 && g.preset == i as u8),
                     );
+                }
+                if r > 780 {
+                    button(662, y + 8, 110, "Canvas", Board, self.board.open);
                 }
                 let wiring = input::Field::Wiring;
                 button(

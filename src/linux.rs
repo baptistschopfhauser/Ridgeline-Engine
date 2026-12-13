@@ -329,7 +329,13 @@ pub(super) fn run() {
                     4 => {
                         let b = e.input;
                         match b.detail {
-                            1 => app.click(b.x, b.y),
+                            1 => app.pointer_down(
+                                b.x,
+                                b.y,
+                                b.state & 4 != 0,
+                                b.state & 1 != 0,
+                                b.state & 8 != 0,
+                            ),
                             3 => app.right_press(b.x, b.y),
                             4 | 5 => app.wheel(b.x, b.detail == 4),
                             _ => (),
@@ -337,6 +343,9 @@ pub(super) fn run() {
                         confirm = false;
                     }
                     5 => {
+                        if e.input.detail == 1 {
+                            app.finish_region(e.input.x, e.input.y);
+                        }
                         if e.input.detail == 3 {
                             app.fly.anchor = None;
                         }
@@ -353,6 +362,8 @@ pub(super) fn run() {
                     9 => focused = true,
                     10 => {
                         focused = false;
+                        app.board.cancel();
+                        app.region = None;
                         app.fly.anchor = None;
                         app.end_resize();
                         app.drag = None;

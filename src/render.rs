@@ -48,6 +48,8 @@ pub struct Frame {
     test_factory: Option<fn() -> Result<d3d::Gpu, String>>,
     pub backend_error: Option<String>,
     pub perspective: bool,
+    pub diagnostic: u8,
+    debug_pass: u8,
     pub collision_view: bool,
     pub drive_pose: Option<([f64; 3], f64)>,
     pub pitch: Option<f64>,
@@ -262,6 +264,12 @@ impl Frame {
             };
             (lo[1], hi[1], lo[0], (hi[0] - lo[0]) / (hi[1] - lo[1]))
         });
+        let wire = self.debug_pass == 3 && mat.id != 0;
+        let edge = if wire {
+            [r.hypot(s), u.hypot(v), (u - r).hypot(v - s)].map(|v| v * inv_area.abs() * 0.8)
+        } else {
+            [0.; 3]
+        };
         for y in ys {
             let dy = y as f32 + 0.5 - a[1];
             let mut range = xs.clone();
@@ -326,7 +334,15 @@ impl Frame {
                 };
                 self.depth[at] = z;
                 self.ids[at] = mat.id;
-                self.rgb[at] = color;
+                self.rgb[at] = if wire {
+                    if l < edge[0] || m < edge[1] || 1. - l - m < edge[2] {
+                        0x6aedd2
+                    } else {
+                        0x192331
+                    }
+                } else {
+                    color
+                };
             }
         }
     }
@@ -387,9 +403,29 @@ impl Frame {
                 continue;
             }
             let dot = (-0.46 * x + 0.82 * y + 0.33 * z) / len;
-            let light = (115. + 135. * dot.abs().min(1.)) as u32;
+            let mut light = (115. + 135. * dot.abs().min(1.)) as u32;
             let mut mat = mat;
-            if let Some(m) = mat.finish {
+            if self.debug_pass != 0 && mat.id != 0 {
+                light = 256;
+                if self.debug_pass == 2 {
+                    let [a, b, c] = [x, y, z].map(|v| ((v / len * 0.5 + 0.5) * 255.) as u32);
+                    mat.color = a << 16 | b << 8 | c;
+                    mat.texture = None;
+                } else if self.debug_pass == 4 {
+                    let score = usize::from(mat.texture.is_some())
+                        + usize::from(mat.normal.is_some()) * 2
+                        + mat.finish.map_or(0, |m| {
+                            2 + mat.lamps.len() + usize::from(m.coat) + usize::from(m.anisotropic)
+                        });
+                    mat.color = match score {
+                        0..=1 => 0x46df9f,
+                        2..=3 => 0xe3e563,
+                        4..=6 => 0xff9745,
+                        _ => 0xec4656,
+                    };
+                    mat.texture = None;
+                }
+            } else if let Some(m) = mat.finish {
                 use crate::lighting::{illuminate, unit};
                 let pos = std::array::from_fn(|i| (world[0][i] + world[1][i] + world[2][i]) / 3.);
                 let n = if m.sphere && std::ptr::eq(mesh, &*SPHERE) {
@@ -464,6 +500,13 @@ impl Frame {
             self.retry_used = true;
             self.start_device();
         }
+        self.debug_pass = if sel.is_some() { self.diagnostic } else { 0 };
+        #[cfg(windows)]
+        let held = if self.debug_pass == 3 {
+            self.gpu.take()
+        } else {
+            None
+        };
         self.selection = sel.map_or(0, |i| i as u32 + 1);
         self.bounds = [w, h, 0, 0];
         let (origin, angle, k) = view;
@@ -650,6 +693,10 @@ impl Frame {
             self.scene(dim, scene, lib, view, sel, drive);
             self.retry_pending = removed.is_some() && !self.retry_used;
             return;
+        }
+        #[cfg(windows)]
+        if held.is_some() {
+            self.gpu = held;
         }
         if let Some(i) = sel.filter(|_| drive.is_none()) {
             let id = i as u32 + 1;
@@ -1003,5 +1050,113 @@ impl Frame {
             .as_mut()
             .ok_or("Enable D3D11 with F8 first")?
             .reload(src)
+    }
+}
+
+/// Snap against original triangles, independent of render-scale LOD.
+pub fn snap_target(
+    scene: &Scene,
+    lib: &Library,
+    selected: usize,
+    vertex: bool,
+) -> Option<[f64; 3]> {
+    let active = scene.objects.get(selected)?;
+    let mut from = active.pivot_world();
+    if !vertex {
+        from = active.position;
+        from[1] -= active.collision_size()[1] * 0.5;
+    }
+    let mut best = f64::INFINITY;
+    let mut result = None;
+    for (i, o) in scene.objects.iter().enumerate() {
+        if i == selected || o.surface.hidden {
+            continue;
+        }
+        let mesh = if o.surface.pbr.is_some_and(|p| p.sphere) {
+            &*SPHERE
+        } else if let Some(Data::Model(m)) = o.asset.as_ref().and_then(|id| lib.get(id)) {
+            m
+        } else {
+            &*CUBE
+        };
+        let axes = o.axes();
+        for tri in &mesh.tris {
+            let world = tri.map(|p| -> [f64; 3] {
+                std::array::from_fn(|k| {
+                    o.position[k]
+                        + (0..3)
+                            .map(|j| axes[j][k] * p[j] as f64 * o.scale[j])
+                            .sum::<f64>()
+                })
+            });
+            if vertex {
+                for p in world {
+                    let dist = (0..3).map(|k| (p[k] - from[k]).powi(2)).sum::<f64>();
+                    if dist < best {
+                        best = dist;
+                        result = Some(std::array::from_fn(|k| active.position[k] + p[k] - from[k]));
+                    }
+                }
+            } else {
+                let [a, b, c] = world;
+                let (u, v, r, s) = (b[0] - a[0], b[2] - a[2], c[0] - a[0], c[2] - a[2]);
+                let det = u * s - r * v;
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let (x, z) = (from[0] - a[0], from[2] - a[2]);
+                let l = (x * s - z * r) / det;
+                let m = (z * u - x * v) / det;
+                if l < -1e-8 || m < -1e-8 || l + m > 1.00000001 {
+                    continue;
+                }
+                let distance = from[1] - (a[1] + l * (b[1] - a[1]) + m * (c[1] - a[1]));
+                if distance >= 0. && distance < best {
+                    best = distance;
+                    let mut p = active.position;
+                    p[1] -= distance;
+                    result = Some(p);
+                }
+            }
+        }
+    }
+    result
+}
+#[test]
+fn snap_to_rotated_mesh_and_vertex() {
+    let mut s = Scene::default();
+    s.objects.truncate(2);
+    s.objects[0].position = [0., 10., 0.];
+    s.objects[0].scale = [2.; 3];
+    s.objects[1].position = [0.; 3];
+    s.objects[1].scale = [6., 2., 6.];
+    s.objects[1].tilt[1] = 30.;
+    let lib = Library::default();
+    let p = snap_target(&s, &lib, 0, false).unwrap();
+    assert!((p[1] - 1. - 1. / 30f64.to_radians().cos()).abs() < 1e-6);
+    let v = snap_target(&s, &lib, 0, true).unwrap();
+    assert_eq!(v[2].abs(), 3.);
+    s.objects[1].surface.hidden = true;
+    assert_eq!(snap_target(&s, &lib, 0, true), None);
+}
+
+#[test]
+fn diagnostics_keep_picks_and_leave_play_lit() {
+    let scene = Scene::default();
+    let lib = Library::default();
+    let mut frame = Frame::editor();
+    let view = (scene.objects[0].position, 0.3, 10.);
+    let draw = |f: &mut Frame, sel| f.scene((320, 180), &scene, &lib, view, sel, None);
+    draw(&mut frame, None);
+    let lit = frame.rgb.clone();
+    let ids = frame.ids.clone();
+    let mut colors = std::collections::HashSet::new();
+    for mode in 1..=4 {
+        frame.diagnostic = mode;
+        draw(&mut frame, Some(0));
+        assert_eq!(frame.ids, ids);
+        assert!(colors.insert(frame.rgb.clone()));
+        draw(&mut frame, None);
+        assert_eq!(frame.rgb, lit);
     }
 }

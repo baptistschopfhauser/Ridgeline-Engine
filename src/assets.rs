@@ -1,3 +1,5 @@
+#[path = "derived.rs"]
+mod derived;
 use flate2::read::ZlibDecoder;
 use sha2::{Digest, Sha256};
 use std::{
@@ -8,16 +10,19 @@ use std::{
 };
 pub const ROOT: &str = "project-data/assets";
 pub type Tri = [[f32; 5]; 3];
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Mesh {
     pub embedded: Option<Texture>,
     pub tris: Vec<Tri>,
     pub size: [f64; 3],
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Texture {
     pub w: usize,
     pub h: usize,
     pub rgb: Vec<u32>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Data {
     Model(Mesh),
     Image(Texture),
@@ -33,6 +38,7 @@ pub struct Item {
 }
 #[derive(Default)]
 pub struct Library {
+    pub disk_hits: usize,
     pub reused: usize,
     pub duplicates: usize,
     pub signature: u64,
@@ -79,6 +85,15 @@ impl Library {
         Self::rescan(root, cancel, Vec::new())
     }
     pub fn rescan(root: &Path, cancel: impl Fn() -> bool, previous: Vec<Item>) -> Self {
+        Self::cached(root, cancel, previous, None)
+    }
+    pub fn cached(
+        root: &Path,
+        cancel: impl Fn() -> bool,
+        previous: Vec<Item>,
+        disk: Option<&Path>,
+    ) -> Self {
+        let last = disk.map(derived::manifest).unwrap_or_default();
         let mut cache: HashMap<_, _> = previous.into_iter().map(|x| (x.id.clone(), x)).collect();
         let mut lib = Self::default();
         let (files, signature) = inventory(root);
@@ -103,26 +118,52 @@ impl Library {
                     continue;
                 }
             };
-            let id = hash(&bytes);
+            let mut id = hash(&bytes);
             if lib.ids.contains_key(&id) {
                 lib.duplicates += 1;
                 continue;
             }
-            let (data, preview) =
-                if let Some(item) = cache.remove(&id).filter(|x| ext(&x.path) == ext(&path)) {
-                    lib.reused += 1;
-                    (item.data, item.preview)
+            let (data, preview) = if let Some(item) =
+                cache.remove(&id).filter(|x| ext(&x.path) == ext(&path))
+            {
+                lib.reused += 1;
+                (item.data, item.preview)
+            } else {
+                let format = ext(&path);
+                let data = if let Some(value) =
+                    disk.and_then(|dir| derived::load(dir, &id, &format))
+                {
+                    lib.disk_hits += 1;
+                    value
                 } else {
-                    let data = match parse(&ext(&path), &bytes) {
-                        Ok(x) => x,
+                    match parse(&format, &bytes) {
+                        Ok(value) => {
+                            if let Some(dir) = disk {
+                                let _ = derived::store(dir, &id, &format, &value);
+                            }
+                            value
+                        }
                         Err(e) => {
                             lib.errors.push(format!("{name}: {e}"));
-                            continue;
+                            let Some(old) = last.get(&name) else {
+                                continue;
+                            };
+                            let Some(value) = disk.and_then(|dir| derived::load(dir, old, &format))
+                            else {
+                                continue;
+                            };
+                            if lib.ids.contains_key(old) {
+                                continue;
+                            }
+                            id.clone_from(old);
+                            lib.disk_hits += 1;
+                            value
                         }
-                    };
-                    let preview = crate::render::preview(&data);
-                    (Arc::new(data), Arc::new(preview))
+                    }
                 };
+                let preview = crate::render::preview(&data);
+                (Arc::new(data), Arc::new(preview))
+            };
             used += match &*data {
                 Data::Model(m) => {
                     m.tris.len() * 60 + m.embedded.as_ref().map_or(0, |t| t.rgb.len() * 4)
@@ -143,6 +184,12 @@ impl Library {
                 path,
                 preview,
             });
+        }
+        if let Some(dir) = disk
+            && lib.errors.is_empty()
+            && !cancel()
+        {
+            let _ = derived::publish(dir, &lib.items);
         }
         lib
     }

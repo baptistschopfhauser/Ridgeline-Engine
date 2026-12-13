@@ -121,10 +121,20 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             }),
             WM_RBUTTONUP | WM_KILLFOCUS => APP.with_borrow_mut(|app| {
                 app.fly.anchor = None;
+                app.board.cancel();
+                app.region = None;
                 app.end_resize();
                 app.drag = None;
             }),
             WM_LBUTTONUP | WM_CAPTURECHANGED => {
+                APP.with_borrow_mut(|app| {
+                    if msg == WM_LBUTTONUP {
+                        app.finish_region(lp as i16 as i32, (lp >> 16) as i16 as i32)
+                    } else {
+                        app.board.cancel();
+                        app.region = None;
+                    }
+                });
                 if msg == WM_LBUTTONUP && GetCapture() == hwnd {
                     ReleaseCapture();
                 }
@@ -196,13 +206,17 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                         x: lp as i16 as i32,
                         y: (lp >> 16) as i16 as i32,
                     };
-                    app.click(p.x, p.y);
+                    app.pointer_down(p.x, p.y, wp & 8 != 0, wp & 4 != 0, GetKeyState(18) < 0);
                     if std::mem::take(&mut app.request_import) {
                         PostMessageW(hwnd, WM_APP, 0, 0);
                     }
                 });
                 if APP.with_borrow(|a| {
-                    a.layout.active.is_some() || a.layout.right_drag || a.drag.is_some()
+                    a.layout.active.is_some()
+                        || a.layout.right_drag
+                        || a.drag.is_some()
+                        || a.region.is_some()
+                        || a.board.open
                 }) {
                     SetCapture(hwnd);
                 }
@@ -636,6 +650,15 @@ fn editor_snapshot() {
             std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
         )
         .unwrap();
+        app.act(Action::Board);
+        app.draw(Canvas(dc), w, h);
+        GdiFlush();
+        fs::write(
+            "target/nodes.bgra",
+            std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
+        )
+        .unwrap();
+        app.act(Action::Board);
         app.act(Action::Dock(0));
         app.material = false;
         app.act(Action::Home);

@@ -1,5 +1,7 @@
 # Ridgeline Engine
 
+[Editor tools and controls](TOOLS.md) covers selection, snapping, the material canvas, physics and cache recovery.
+
 ## Neon Courier | Third-person showcase
 
 ![Neon Courier in Meridian Bay](docs/courier.png)

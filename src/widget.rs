@@ -130,6 +130,25 @@ impl Widget {
                 }
             }
         }
+        if tool == Tool::Move {
+            for i in 0..3 {
+                let u = basis.direction((i + 1) % 3);
+                let v = basis.direction((i + 2) % 3);
+                if cross(u, v).abs() < 0.25 {
+                    continue;
+                }
+                for k in 20..=31 {
+                    let p = plus(center, u, k as f64);
+                    self.strokes.push(Stroke {
+                        a: plus(p, v, 20.),
+                        b: plus(p, v, 31.),
+                        axis: 3 + i,
+                        r: 0.85,
+                        back: false,
+                    });
+                }
+            }
+        }
     }
 }
 fn mix(bg: u32, fg: u32, t: f64) -> u32 {
@@ -152,7 +171,8 @@ impl Studio {
         let (w, h) = self.perf.output;
         let (s, c) = self.angle.sin_cos();
         let (p, q) = self.fly.pitch.sin_cos();
-        let [x, y, z] = std::array::from_fn(|i| o.position[i] - self.center[i]);
+        let pivot = o.pivot_world();
+        let [x, y, z] = std::array::from_fn(|i| pivot[i] - self.center[i]);
         let f = c * z - s * x;
         let den = if self.frame.perspective {
             1. - (q * f + p * y) * self.zoom / (1.25 * h as f64)
@@ -176,7 +196,12 @@ impl Studio {
         self.widget.build(
             Basis {
                 center,
-                axes: [[c, -p * s], [0., -q], [s, p * c]],
+                axes: if self.layout.local_axes && self.tool == Tool::Move {
+                    o.axes()
+                        .map(|[a, b, d]| [c * a + s * d, p * (c * d - s * a) - q * b])
+                } else {
+                    [[c, -p * s], [0., -q], [s, p * c]]
+                },
             },
             self.tool,
         );
@@ -213,7 +238,7 @@ impl Studio {
                 let color = if hot {
                     0xffd362
                 } else {
-                    [0xff545e, 0x71ed83, 0x55a5ff][stroke.axis]
+                    [0xff545e, 0x71ed83, 0x55a5ff][stroke.axis % 3]
                 };
                 let radius = stroke.r + if hot { 1. } else { 0. };
                 let pad = radius.ceil() as i32 + 2;

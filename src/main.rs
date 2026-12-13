@@ -15,12 +15,14 @@ mod input;
 mod inspect;
 mod launch;
 mod levels;
+mod nodes;
 mod package;
 mod performance;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod platform;
 mod recovery;
+mod selection;
 #[cfg(test)]
 mod soak;
 mod ui;
@@ -133,6 +135,10 @@ impl Studio {
         }
     }
     fn wheel(&mut self, x: i32, up: bool) {
+        if self.board.open {
+            self.board.zoom(up);
+            return;
+        }
         if self.runtime.is_some() {
             if let Some(r) = self.runtime.as_mut().and_then(|rt| rt.street_mut()) {
                 r.zoom = (r.zoom * if up { 0.9 } else { 1.1 }).clamp(0.7, 1.8);
@@ -209,9 +215,16 @@ enum Action {
     #[cfg(windows)]
     ReloadTiles,
     SunShadows,
+    VertexSnap,
+    MeshSnap,
+    Diagnostic(u8),
     CollisionView,
     Inset,
     InsetPick,
+    Rebound(u8),
+    CollisionGroup(u8),
+    LocalAxes,
+    Pivot,
     GroundSnap,
     Sensitivity,
     Favorite(usize),
@@ -221,9 +234,19 @@ enum Action {
     ShowAll,
     Mark,
     ClearMarks,
+    Collect,
+    Uncollect,
+    RecallCollection(usize),
+    SetLayer(u8),
+    RecallLayer(u8),
+    ToggleLayer(u8),
+    SaveGroup(u8),
+    RecallGroup(u8),
     Align(usize),
     Family(i8),
     GraphEdit(u8),
+    Board,
+    Wire(u8, usize, usize),
     GraphZoom,
     GraphExport,
     Normal(Option<usize>),
@@ -290,6 +313,8 @@ struct Studio {
     tool: Tool,
     drag: Option<Drag>,
     scene: Scene,
+    board: nodes::Board,
+    region: Option<selection::Region>,
     marked: std::collections::BTreeSet<u32>,
     sel: usize,
     history: Vec<Scene>,
@@ -391,6 +416,8 @@ impl Studio {
             cancel: Default::default(),
             loading: None,
             scene,
+            board: Default::default(),
+            region: None,
             marked: Default::default(),
             sel: 0,
             history: vec![],
@@ -453,10 +480,11 @@ impl Studio {
                     };
                 }
                 let starter = starter::seed(root);
-                let mut lib = Library::rescan(
+                let mut lib = Library::cached(
                     root,
                     || cancel.load(std::sync::atomic::Ordering::Relaxed),
                     previous,
+                    Some(Path::new("project-data/.studio/derived-v1")),
                 );
                 if let Err(e) = starter {
                     lib.errors.push(e.to_string())
@@ -527,7 +555,12 @@ impl Studio {
                     self.status = if let Some(e) = self.lib.errors.first() {
                         format!("{} errors | {}", self.lib.errors.len(), e)
                     } else {
-                        format!("{} assets ready", self.lib.items.len())
+                        format!(
+                            "{} assets / {} memory / {} disk",
+                            self.lib.items.len(),
+                            self.lib.reused,
+                            self.lib.disk_hits
+                        )
                     };
                 }
                 Err(_) => self.status = "Import failed".into(),
@@ -557,7 +590,28 @@ impl Studio {
         }
     }
     fn apply(&mut self, a: Action) {
+        self.region = None;
         use Action::*;
+        if self.board.open && !matches!(a, Board | Undo | Redo | Wire(..) | GraphExport) {
+            return;
+        }
+        if matches!(a, Board) {
+            if self.runtime.is_none()
+                && self
+                    .scene
+                    .objects
+                    .get(self.sel)
+                    .is_some_and(|o| o.surface.graph.is_some())
+            {
+                self.board.cancel();
+                self.board.open = !self.board.open;
+                self.repaint = true;
+                self.status = "Material graph".into();
+            } else {
+                self.status = "Select a graph preset first".into();
+            }
+            return;
+        }
         self.drag = None;
         self.repaint = true;
         if let Turn(t) = a {
@@ -838,9 +892,34 @@ impl Studio {
                 };
                 return;
             }
+            Diagnostic(i) => {
+                self.frame.collision_view = false;
+                self.frame.diagnostic = i;
+                self.status = [
+                    "Lit",
+                    "Unlit",
+                    "Face normals",
+                    "Wireframe / CPU",
+                    "Estimated material cost / green to red",
+                ][i as usize]
+                    .into();
+                return;
+            }
             CollisionView => {
+                self.frame.diagnostic = 0;
                 self.frame.collision_view = !self.frame.collision_view;
                 self.status = format!("Collision view {}", self.frame.collision_view);
+                return;
+            }
+            LocalAxes => {
+                self.layout.local_axes = !self.layout.local_axes;
+                self.layout.persist();
+                self.status = if self.layout.local_axes {
+                    "Move in local axes"
+                } else {
+                    "Move in world axes"
+                }
+                .into();
                 return;
             }
             Orbit => {
@@ -1112,6 +1191,44 @@ impl Studio {
                 }
                 return;
             }
+            RecallCollection(i) => {
+                let Some(obj) = self.scene.objects.get(i) else {
+                    return;
+                };
+                let name = &obj.surface.collection;
+                let mut ids = self.scene.objects.iter().enumerate().filter(|(_, o)| {
+                    o.surface.collection == *name && !o.surface.locked && !o.surface.hidden
+                });
+                if let Some((idx, o)) = ids.next() {
+                    self.sel = idx;
+                    self.marked.clear();
+                    self.marked.insert(o.id);
+                    self.marked.extend(ids.map(|(_, o)| o.id));
+                    self.status = format!("{} / {} selected", name, self.marked.len());
+                } else {
+                    self.status = "No editable collection members".into();
+                }
+                return;
+            }
+            RecallGroup(n) | RecallLayer(n) => {
+                let mut matches = self.scene.objects.iter().enumerate().filter(|(_, o)| {
+                    !o.surface.hidden
+                        && !o.surface.locked
+                        && if matches!(a, RecallLayer(_)) {
+                            o.surface.layer == n
+                        } else {
+                            o.surface.groups & (1 << n) != 0
+                        }
+                });
+                self.marked.clear();
+                if let Some((i, o)) = matches.next() {
+                    self.sel = i;
+                    self.marked.insert(o.id);
+                    self.marked.extend(matches.map(|(_, o)| o.id));
+                }
+                self.status = format!("{} editable members", self.marked.len());
+                return;
+            }
             Mark | ClearMarks => {
                 if matches!(a, ClearMarks) {
                     self.marked.clear();
@@ -1245,6 +1362,98 @@ impl Studio {
             SunShadows => {
                 self.scene.game.sun_shadows = !self.scene.game.sun_shadows;
             }
+            Collect | Uncollect => {
+                let label = if matches!(a, Collect) {
+                    self.text
+                        .trim()
+                        .split_once(' ')
+                        .map_or("", |(_, s)| s.trim())
+                } else {
+                    ""
+                };
+                if label.is_empty() && matches!(a, Collect) {
+                    return;
+                }
+                for (i, o) in self.scene.objects.iter_mut().enumerate() {
+                    if (i == self.sel || self.marked.contains(&o.id))
+                        && !o.surface.hidden
+                        && !o.surface.locked
+                    {
+                        o.surface.collection = label.to_owned();
+                    }
+                }
+            }
+            ToggleLayer(n) => {
+                let hide = self
+                    .scene
+                    .objects
+                    .iter()
+                    .any(|o| o.surface.layer == n && !o.surface.hidden && !o.surface.locked);
+                for o in &mut self.scene.objects {
+                    if o.surface.layer == n && !o.surface.locked {
+                        o.surface.hidden = hide;
+                    }
+                }
+            }
+            SaveGroup(n) | SetLayer(n) => {
+                for (i, o) in self.scene.objects.iter_mut().enumerate() {
+                    if o.surface.locked || o.surface.hidden {
+                        continue;
+                    }
+                    let member = i == self.sel || self.marked.contains(&o.id);
+                    if matches!(a, SetLayer(_)) {
+                        if member {
+                            o.surface.layer = n;
+                        }
+                    } else if member {
+                        o.surface.groups |= 1 << n;
+                    } else {
+                        o.surface.groups &= !(1 << n);
+                    }
+                }
+            }
+            Rebound(n) | CollisionGroup(n) => {
+                for (i, o) in self.scene.objects.iter_mut().enumerate() {
+                    if (i == self.sel || self.marked.contains(&o.id))
+                        && !o.surface.locked
+                        && !o.surface.hidden
+                    {
+                        if matches!(a, Rebound(_)) {
+                            o.surface.rebound = n;
+                        } else {
+                            o.surface.collision_group = n;
+                        }
+                    }
+                }
+            }
+            Pivot => {
+                let Some(o) = self.scene.objects.get_mut(self.sel) else {
+                    return;
+                };
+                let coords = self
+                    .text
+                    .split_whitespace()
+                    .skip(1)
+                    .map(str::parse::<f64>)
+                    .collect::<Result<Vec<_>, _>>();
+                match coords.as_deref() {
+                    Ok([x, y, z]) => o.surface.pivot = Some([*x, *y, *z]),
+                    Ok([]) => o.surface.pivot = None,
+                    _ => {
+                        self.status = "Use pivot X Y Z, for example pivot 0 -0.5 0".into();
+                        return;
+                    }
+                }
+            }
+            VertexSnap | MeshSnap => {
+                let Some(p) =
+                    render::snap_target(&self.scene, &self.lib, self.sel, matches!(a, VertexSnap))
+                else {
+                    self.status = "No visible snap target".into();
+                    return;
+                };
+                self.scene.objects[self.sel].position = p;
+            }
             GroundSnap => {
                 let Some(o) = self.scene.objects.get(self.sel) else {
                     return;
@@ -1286,6 +1495,23 @@ impl Studio {
                 for o in &mut self.scene.objects {
                     if ids.contains(&o.id) && !o.surface.locked && !o.surface.hidden {
                         o.position[0] += self.step * sign as f64;
+                    }
+                }
+            }
+            Wire(src, dst, port) => {
+                let Some(graph) = self
+                    .scene
+                    .objects
+                    .get_mut(self.sel)
+                    .and_then(|o| o.surface.graph.as_mut())
+                else {
+                    return;
+                };
+                match nodes::connect(graph, src, dst, port) {
+                    Ok(next) => *graph = next,
+                    Err(e) => {
+                        self.status = e;
+                        return;
                     }
                 }
             }
@@ -1505,13 +1731,14 @@ impl Studio {
             }
             _ => return,
         }
-        if !matches!(a, LockObject | HideObject | Isolate | ShowAll)
-            && old.objects.iter().enumerate().any(|(idx, o)| {
-                let shifted = matches!(a, Delete) && idx > before_sel;
-                (o.surface.locked || o.surface.hidden)
-                    && self.scene.objects.get(idx - usize::from(shifted)) != Some(o)
-            })
-        {
+        if !matches!(
+            a,
+            LockObject | HideObject | Isolate | ShowAll | ToggleLayer(_)
+        ) && old.objects.iter().enumerate().any(|(idx, o)| {
+            let shifted = matches!(a, Delete) && idx > before_sel;
+            (o.surface.locked || o.surface.hidden)
+                && self.scene.objects.get(idx - usize::from(shifted)) != Some(o)
+        }) {
             self.scene = old;
             self.sel = before_sel;
             self.status = "Unlock or reveal protected objects first".into();
@@ -1555,6 +1782,9 @@ impl Studio {
     fn tick(&mut self, key: impl Fn(u8) -> f64, ctrl: bool) {
         let dt = self.last.elapsed().as_secs_f64().min(0.1);
         self.last = Instant::now();
+        if self.board.open {
+            return;
+        }
         let x = key(b'D') - key(b'A');
         if ctrl || self.field.is_some() || self.drag.is_some() || self.inspect.is_some() {
             return;
