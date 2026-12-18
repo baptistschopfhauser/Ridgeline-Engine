@@ -128,7 +128,9 @@ pub(crate) struct Terms {
 }
 impl Terms {
     pub fn evaluate(self, c: u32) -> u32 {
-        let base = rgb(c);
+        self.evaluate_linear(rgb(c))
+    }
+    pub fn evaluate_linear(self, base: V) -> u32 {
         let mut result = 0;
         for (i, b) in base.into_iter().enumerate() {
             let x = (b * self.mul[i] + self.add[i]).max(0.);
@@ -156,7 +158,7 @@ pub(crate) fn illuminate(
         n = n.map(|x| -x);
     }
     let nv = dot(n, v).max(0.001);
-    let a2 = m.roughness.powi(4);
+    let alpha = m.roughness.powi(2);
     let k = (m.roughness + 1.).powi(2) / 8.;
     let g = |cos: f32| cos / (cos * (1. - k) + k);
     let mut t = Terms {
@@ -169,7 +171,9 @@ pub(crate) fn illuminate(
     let sky = (0.5 + reflection_y / (0.18 + 1.6 * m.roughness)).clamp(0., 1.);
     let fresnel = (1. - nv).powi(5);
     for (i, sky_color) in [0.46, 0.65, 0.98].into_iter().enumerate() {
-        let environment = (0.035 + sky * sky_color) * sun.sky[i];
+        let environment = sun
+            .reflection
+            .map_or((0.035 + sky * sky_color) * sun.sky[i], |r| r[i]);
         t.mul[i] = m.emission
             + m.ao
                 * ((1. - m.metallic)
@@ -178,6 +182,9 @@ pub(crate) fn illuminate(
                         .map_or((0.12 + 0.07 * n[1]) * sun.sky[i], |v| v[i])
                     + m.metallic * environment * (1. - fresnel));
         t.add[i] = environment * fresnel * m.ao * (1. - m.roughness);
+        if m.coat && sun.reflection.is_some() {
+            t.add[i] += environment * 0.04 * (1. - fresnel) * m.ao;
+        }
     }
     // Air to dielectric (IOR 1.5). Sample the same analytic environment
     // as reflections. This does not read the framebuffer behind the object.
@@ -191,7 +198,9 @@ pub(crate) fn illuminate(
             t.mul[i] += blend * ((0.035 + sky * c) * sun.sky[i] + m.emission - t.mul[i]);
         }
     }
-    let mut add = |l: V, energy: V| {
+    let mut add = |l: V, energy: V, spread: f32| {
+        // Broaden each GGX lobe by the angular size of an area light cell.
+        let a2 = (alpha * alpha + spread * spread).min(1.);
         let nl = dot(n, l);
         // Thin-surface wrap and warm backlight for leaves and fabric.
         if m.scatter {
@@ -224,7 +233,8 @@ pub(crate) fn illuminate(
         let spec = d * g(nv) * g(nl) / (4. * nv);
         for (i, e) in energy.into_iter().enumerate() {
             if m.coat {
-                let varnish = 0.0016 / (PI * (1. - 0.9984 * nh * nh).powi(2));
+                let coat = (0.0016 + spread * spread).min(1.);
+                let varnish = coat / (PI * (1. - (1. - coat) * nh * nh).powi(2));
                 t.add[i] +=
                     e * (0.04 + 0.96 * f) * varnish * nl / (4. * (nl + nv - nl * nv).max(0.001));
             }
@@ -232,10 +242,10 @@ pub(crate) fn illuminate(
             t.add[i] += e * spec * (f + 0.04 * (1. - m.metallic) * (1. - f));
         }
     };
-    add(sun.dir, sun.power);
+    add(sun.dir, sun.power, 0.);
     for lamp in lamps {
         if lamp.kind == Kind::Sun {
-            add(lamp.dir.map(|x| -x), lamp.color);
+            add(lamp.dir.map(|x| -x), lamp.color, 0.);
             continue;
         }
         let samples = if lamp.kind == Kind::Area {
@@ -246,19 +256,21 @@ pub(crate) fn illuminate(
         for j in 0..samples {
             let mut delta: V = std::array::from_fn(|i| lamp.p[i] - pos[i]);
             if samples == 4 {
-                delta[0] += if j & 1 == 0 {
-                    lamp.radius
-                } else {
-                    -lamp.radius
-                };
-                delta[2] += if j & 2 == 0 {
-                    lamp.radius
-                } else {
-                    -lamp.radius
-                };
+                delta[0] += 0.5
+                    * if j & 1 == 0 {
+                        lamp.radius
+                    } else {
+                        -lamp.radius
+                    };
+                delta[2] += 0.5
+                    * if j & 2 == 0 {
+                        lamp.radius
+                    } else {
+                        -lamp.radius
+                    };
             } else if samples == 16 {
-                delta[0] += (j % 4) as f32 * (2. * lamp.radius / 3.) - lamp.radius;
-                delta[2] += (j / 4) as f32 * (2. * lamp.radius / 3.) - lamp.radius;
+                delta[0] += ((j % 4) as f32 - 1.5) * lamp.radius * 0.5;
+                delta[2] += ((j / 4) as f32 - 1.5) * lamp.radius * 0.5;
             }
             let l = unit(delta);
             let angle = -dot(l, lamp.dir);
@@ -267,11 +279,13 @@ pub(crate) fn illuminate(
                 Kind::Area => angle.max(0.),
                 _ => 1.,
             };
-            add(
-                l,
-                lamp.color
-                    .map(|e| e * fall / (samples as f32 * dot(delta, delta).max(0.1))),
-            );
+            let attenuation = fall / (samples as f32 * dot(delta, delta).max(0.1));
+            let spread = if lamp.kind == Kind::Area {
+                0.65 * lamp.radius / (dot(delta, delta).max(0.1) * samples as f32).sqrt()
+            } else {
+                0.
+            };
+            add(l, lamp.color.map(|e| e * attenuation), spread);
         }
     }
     let scale = ev.exp2();
@@ -279,17 +293,33 @@ pub(crate) fn illuminate(
     t.add = t.add.map(|x| x * scale);
     t
 }
+pub(crate) const SPHERE_U: usize = 32;
+pub(crate) const SPHERE_V: usize = 20;
 pub(crate) fn sphere() -> crate::assets::Mesh {
+    sphere_grid(SPHERE_U, SPHERE_V)
+}
+pub(crate) fn sphere_grid(cols: usize, rows: usize) -> crate::assets::Mesh {
     let mut tris = Vec::new();
     let point = |i: usize, j: usize| {
-        let u = i as f32 / 32.;
-        let v = j as f32 / 20.;
-        let (s, c) = (u * 2. * PI).sin_cos();
-        let (y, r) = ((v - 0.5) * PI).sin_cos();
+        let u = i as f32 / cols as f32;
+        let v = j as f32 / rows as f32;
+        // Keep duplicate UV seam and pole vertices at identical positions.
+        let (s, c) = if i == cols {
+            (0., 1.)
+        } else {
+            (u * 2. * PI).sin_cos()
+        };
+        let (y, r) = if j == 0 {
+            (-1., 0.)
+        } else if j == rows {
+            (1., 0.)
+        } else {
+            ((v - 0.5) * PI).sin_cos()
+        };
         [0.5 * r * c, 0.5 * y, 0.5 * r * s, u, v]
     };
-    for i in 0..32 {
-        for j in 0..20 {
+    for i in 0..cols {
+        for j in 0..rows {
             let (a, b, c, d) = (
                 point(i, j),
                 point(i + 1, j),
@@ -299,7 +329,7 @@ pub(crate) fn sphere() -> crate::assets::Mesh {
             if j > 0 {
                 tris.push([a, c, b]);
             }
-            if j < 19 {
+            if j + 1 < rows {
                 tris.push([a, d, c]);
             }
         }
@@ -382,6 +412,7 @@ pub(crate) struct Sun {
     pub power: V,
     pub sky: V,
     pub diffuse: Option<V>,
+    pub reflection: Option<V>,
 }
 impl Default for Sun {
     fn default() -> Self {
@@ -390,6 +421,7 @@ impl Default for Sun {
             power: [2.4, 2.25, 2.1],
             sky: [1.; 3],
             diffuse: None,
+            reflection: None,
         }
     }
 }
@@ -423,6 +455,7 @@ impl Sun {
             power,
             sky,
             diffuse: None,
+            reflection: None,
         }
     }
     pub fn radiance(self, d: V) -> V {

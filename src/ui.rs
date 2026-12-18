@@ -1501,7 +1501,9 @@ impl Studio {
             if h > 640 {
                 g.strong(r + 15, 563, TEXT, "Geometry");
                 let info = match &o.asset {
-                    _ if o.surface.pbr.is_some_and(|p| p.sphere) => "Sphere  /  1,216 tris".into(),
+                    _ if o.surface.pbr.is_some_and(|p| p.sphere) => {
+                        "Sphere  /  Adaptive detail".into()
+                    }
                     None => "Cube  /  12 tris".into(),
                     Some(id) => match self.lib.get(id) {
                         Some(Data::Model(m)) => format!("Mesh  /  {} tris", m.tris.len()),
@@ -1545,6 +1547,20 @@ impl Studio {
                     PathCapture,
                     false,
                 );
+                if r >= 818 {
+                    button(
+                        676,
+                        y + 8,
+                        124,
+                        match self.frame.edge_aa {
+                            None => "Edge AA   Auto",
+                            Some(false) => "Edge AA   Off",
+                            Some(true) => "Edge AA   On",
+                        },
+                        EdgeAA,
+                        self.frame.edge_aa.unwrap_or(self.frame.gi.ready()),
+                    );
+                }
                 g.block(12, y + 43, r - 24, 1, TILE);
                 g.text(18, y + 56, DIM, "INDIRECT");
                 for (i, (label, a, on)) in [
@@ -1562,9 +1578,16 @@ impl Studio {
                 } else if self.frame.gi.pending() {
                     "Updating 144 probes...".into()
                 } else if live {
-                    format!("144 probes   /   {:.1} ms worker", self.frame.gi.ms)
+                    format!(
+                        "144 probes   /   {} captures   /   {:.1} ms",
+                        self.frame.gi.reflection_count(),
+                        self.frame.gi.ms
+                    )
                 } else if baked {
-                    "144 probes   /   Static".into()
+                    format!(
+                        "144 probes   /   {} captures   /   Baked",
+                        self.frame.gi.reflection_count()
+                    )
                 } else {
                     "Ambient only".into()
                 };

@@ -243,6 +243,7 @@ enum Action {
     #[cfg(windows)]
     ReloadTiles,
     SunShadows,
+    EdgeAA,
     Gallery,
     Planet,
     ClearObjects,
@@ -780,6 +781,20 @@ impl Studio {
                 120 => 60,
                 _ => 0,
             };
+            return;
+        }
+        if matches!(a, EdgeAA) {
+            self.frame.edge_aa = match self.frame.edge_aa {
+                None => Some(false),
+                Some(false) => Some(true),
+                Some(true) => None,
+            };
+            self.status = match self.frame.edge_aa {
+                None => "Edge AA   /   Auto for GI scenes",
+                Some(true) => "Edge AA   /   On",
+                Some(false) => "Edge AA   /   Off",
+            }
+            .into();
             return;
         }
         if matches!(a, Scale) {

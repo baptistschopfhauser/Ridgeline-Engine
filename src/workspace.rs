@@ -219,6 +219,7 @@ impl Studio {
             ("Hour default   Reset sun", Hour(None)),
             ("Kelvin off   Use lamp tint", Kelvin(0)),
             ("Sun shadows   Toggle cascades", SunShadows),
+            ("Edge AA   Anti-aliasing   Auto / Off / On", EdgeAA),
             ("View lit", Diagnostic(0)),
             ("View unlit", Diagnostic(1)),
             ("View normals", Diagnostic(2)),

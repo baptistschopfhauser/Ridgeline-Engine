@@ -156,6 +156,9 @@ impl Frame {
             let forward = q * z + p * sy * span;
             let step = span / cam.k;
             for x in 0..self.w {
+                if self.ids[y * self.w + x] != 0 {
+                    continue;
+                }
                 let right = (x as f32 + 0.5 - self.w as f32 * 0.5) * step;
                 let pos = [
                     right * cam.c - forward * cam.s,

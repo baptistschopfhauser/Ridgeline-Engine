@@ -1,3 +1,12 @@
-640x360 CPU, 4116 triangles, 1371558 bytes JSON, bake 217.17 ms
-direct median 9.721 ms, p95 11.448 ms, host buffers 3813376 bytes
-baked median 13.993 ms, p95 14.766 ms, host buffers 4967168 bytes
+Windows x86_64 release, same gallery camera and 31 timed CPU frames per mode.
+Triangle count is the reference ray scene, independent of raster sphere detail.
+
+Horizon afec92c
+640x360 CPU, 4116 triangles, 1371558 bytes JSON, bake 165.45 ms
+direct median 9.166 ms, p95 9.619 ms, host buffers 3813376 bytes
+baked median 13.550 ms, p95 14.294 ms, host buffers 4967168 bytes
+
+Lighting update, Auto edge AA, captures and contact occlusion
+640x360 CPU, 4116 triangles, 3391614 bytes JSON, bake 781.34 ms
+direct median 7.773 ms, p95 8.650 ms, host buffers 4065152 bytes
+baked median 12.486 ms, p95 13.032 ms, host buffers 6890112 bytes

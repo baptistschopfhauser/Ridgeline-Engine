@@ -3,6 +3,8 @@ mod bay_render;
 #[cfg(windows)]
 #[path = "d3d.rs"]
 mod d3d;
+#[path = "edge_aa.rs"]
+mod edge_aa;
 #[path = "gi.rs"]
 pub mod gi;
 #[path = "ground.rs"]
@@ -10,7 +12,10 @@ mod ground;
 #[path = "shadows.rs"]
 mod shadows;
 use super::assets::{Data, Library, Mesh, Texture, Tri};
-use crate::{Drive, Scene};
+use crate::{
+    Drive, Scene,
+    lighting::{SPHERE_U, SPHERE_V, Terms},
+};
 use std::sync::LazyLock;
 static CUBE: LazyLock<Mesh> = LazyLock::new(|| {
     super::assets::obj(
@@ -40,6 +45,10 @@ pub struct Frame {
     shadows: shadows::Maps,
     pub gi: gi::Cache,
     lit_maps: gi::DisplayMaps,
+    vertex_light: Vec<Terms>,
+    /// None selects edge filtering for scenes using a GI volume.
+    pub edge_aa: Option<bool>,
+    edge_filter: edge_aa::Filter,
     sun: crate::lighting::Sun,
     pub shadow_overflow: bool,
     pub material_bakes: usize,
@@ -75,9 +84,15 @@ pub struct Frame {
     pub proxies: usize,
 }
 static LIGHT_BOX: LazyLock<Mesh> = LazyLock::new(gi::box_mesh);
+static DETAILED_SPHERE: LazyLock<Mesh> =
+    LazyLock::new(|| crate::lighting::sphere_grid(SPHERE_U * 2, SPHERE_V * 2));
 static SPHERE: LazyLock<Mesh> = LazyLock::new(crate::lighting::sphere);
 #[derive(Clone, Copy, Default)]
 struct Material<'a> {
+    atlas: bool,
+    reflection: Option<&'a gi::Capture>,
+    // Perspective-correct lighting as base + two barycentric deltas.
+    smooth: Option<&'a [[f32; 6]; 3]>,
     normal: Option<&'a Texture>,
     finish: Option<crate::lighting::Finish>,
     lamps: &'a [crate::lighting::Lamp],
@@ -120,7 +135,7 @@ impl Camera {
         ]
     }
     // Clip in camera space before division, preserving attributes at intersections.
-    fn clip(&self, input: &[[f32; 5]], out: &mut [[f32; 5]; 6]) -> usize {
+    fn clip<const N: usize>(&self, input: &[[f32; N]], out: &mut [[f32; N]; 6]) -> usize {
         let mut n = 0;
         let mut prev = input[input.len() - 1];
         for &p in input {
@@ -199,6 +214,8 @@ impl Frame {
     pub fn allocated_bytes(&self) -> usize {
         self.gi.bytes()
             + self.lit_maps.bytes()
+            + self.edge_filter.bytes()
+            + self.vertex_light.capacity() * size_of::<Terms>()
             + self.shadows.bytes()
             + self.material_bytes()
             + 4 * (self.rgb.capacity() + self.depth.capacity() + self.ids.capacity())
@@ -239,7 +256,7 @@ impl Frame {
         if xs.is_empty() {
             return;
         }
-        let solid = if mat.texture.is_some() || self.gpu_active() {
+        let solid = if mat.smooth.is_some() || mat.texture.is_some() || self.gpu_active() {
             0
         } else if mat.terms.flags != 0 {
             mat.terms.evaluate(mat.color)
@@ -264,6 +281,11 @@ impl Frame {
             gpu.triangle([a, b, c], mat, light, xs, ys);
             return;
         }
+        let linear = if mat.smooth.is_some() && mat.texture.is_none() {
+            crate::lighting::rgb(mat.color)
+        } else {
+            [0.; 3]
+        };
         let inv_area = area.recip();
         // Restrict large triangles to the span crossing each pixel row.
         let edges = [(a, b), (b, c), (c, a)].map(|(from, to)| {
@@ -311,7 +333,20 @@ impl Frame {
                 if z <= self.depth[at] {
                     continue;
                 }
-                let color = if let Some(t) = mat.texture {
+                let light_pixel = |delta: &[[f32; 6]; 3], base: [f32; 3]| {
+                    let w = 1. / (1. + self.inv * z).max(0.000001);
+                    let term = |i: usize| (delta[0][i] + l * delta[1][i] + m * delta[2][i]) * w;
+                    Terms {
+                        mul: std::array::from_fn(term),
+                        add: std::array::from_fn(|i| term(i + 3)),
+                        flags: 1,
+                    }
+                    .evaluate_linear(base)
+                };
+                let color = if mat.atlas {
+                    let w = 1. / (1. + self.inv * z).max(0.000001);
+                    gi::filtered(mat.texture.unwrap(), interp(3) * w, interp(4) * w)
+                } else if let Some(t) = mat.texture {
                     let idx = |uv: f32, n: usize| {
                         (((if mat.terms.flags & 2 != 0 {
                             uv.clamp(0., 1.)
@@ -334,11 +369,15 @@ impl Frame {
                     } else {
                         p
                     };
-                    if mat.terms.flags != 0 {
+                    if let Some(delta) = mat.smooth {
+                        light_pixel(delta, crate::lighting::rgb(color))
+                    } else if mat.terms.flags != 0 {
                         mat.terms.evaluate(color)
                     } else {
                         shade(color, light)
                     }
+                } else if let Some(delta) = mat.smooth {
+                    light_pixel(delta, linear)
                 } else {
                     solid
                 };
@@ -354,6 +393,45 @@ impl Frame {
                     color
                 };
             }
+        }
+    }
+    /// Clip lighting together with position and UV. Each vertex holds linear
+    /// diffuse and specular terms, before albedo and display conversion.
+    fn smooth_triangle(&mut self, cam: &Camera, points: Tri, terms: [Terms; 3], mat: &Material) {
+        let input: [[f32; 11]; 3] = std::array::from_fn(|i| {
+            let mut v = [0.; 11];
+            v[..5].copy_from_slice(&points[i]);
+            v[5..8].copy_from_slice(&terms[i].mul);
+            v[8..].copy_from_slice(&terms[i].add);
+            v
+        });
+        let mut clipped = [[0.; 11]; 6];
+        let vertices = if points.iter().any(|v| v[2] * cam.inv > 0.92) {
+            let count = cam.clip(&input, &mut clipped);
+            &clipped[..count]
+        } else {
+            &input[..]
+        };
+        for j in 2..vertices.len() {
+            let tri = [vertices[0], vertices[j - 1], vertices[j]];
+            let screen = tri.map(|v| cam.screen([v[0], v[1], v[2], v[3], v[4]], self.w, self.h));
+            let mut gradients: [[f32; 6]; 3] = std::array::from_fn(|i| {
+                let q = 1. + screen[i][2] * cam.inv;
+                std::array::from_fn(|k| tri[i][5 + k] * q)
+            });
+            for k in 0..6 {
+                gradients[1][k] -= gradients[0][k];
+                gradients[2][k] -= gradients[0][k];
+            }
+            self.raster(
+                screen,
+                &Material {
+                    smooth: Some(&gradients),
+                    terms: terms[0],
+                    ..*mat
+                },
+                256,
+            );
         }
     }
     fn draw(
@@ -386,23 +464,39 @@ impl Frame {
         } else {
             mesh
         };
+        // Keep the original mesh for distant and thumbnail spheres. Refinement
+        // is view-dependent, so saved scenes and the ray-query budget stay stable.
+        let can_cull_box = mat.atlas && (z + sphere) * cam.inv <= 0.92;
+        let sphere = mat.finish.is_some_and(|m| m.sphere) && std::ptr::eq(mesh, &*SPHERE);
+        let detail = sphere && radius > 94. && self.tris + DETAILED_SPHERE.tris.len() <= 500_000;
+        let mesh = if detail { &*DETAILED_SPHERE } else { mesh };
+        let smooth = sphere && mat.normal.is_none() && self.debug_pass == 0;
+        let (cols, rows) = if detail {
+            (SPHERE_U * 2, SPHERE_V * 2)
+        } else {
+            (SPHERE_U, SPHERE_V)
+        };
+        if smooth {
+            self.vertex_light.clear();
+            self.vertex_light
+                .resize(cols * (rows + 1), Terms::default());
+        }
         self.tris += mesh.tris.len();
         let (sin, cos) = (angle as f32).sin_cos();
         let (pitch_s, pitch_c) = (mat.tilt[0].to_radians() as f32).sin_cos();
         let (roll_s, roll_c) = (mat.tilt[1].to_radians() as f32).sin_cos();
+        let rotate = |[x, y, z]: [f32; 3]| {
+            let (y, z) = (pitch_c * y - pitch_s * z, pitch_s * y + pitch_c * z);
+            let (x, y) = (roll_c * x - roll_s * y, roll_s * x + roll_c * y);
+            [x * cos - z * sin, y, z * cos + x * sin]
+        };
         for tri in &mesh.tris {
             if self.limited {
                 break;
             }
             let world = tri.map(|[x, y, z, _, _]| {
-                let (x, y, z) = (x * scale[0], y * scale[1], z * scale[2]);
-                let (y, z) = (pitch_c * y - pitch_s * z, pitch_s * y + pitch_c * z);
-                let (x, y) = (roll_c * x - roll_s * y, roll_s * x + roll_c * y);
-                [
-                    offset[0] + x * cos - z * sin,
-                    offset[1] + y,
-                    offset[2] + z * cos + x * sin,
-                ]
+                let [a, b, c] = rotate([x * scale[0], y * scale[1], z * scale[2]]);
+                [offset[0] + a, offset[1] + b, offset[2] + c]
             });
             let diff =
                 |i: usize| -> [f32; 3] { std::array::from_fn(|j| world[i][j] - world[0][j]) };
@@ -415,6 +509,7 @@ impl Frame {
             let dot = (-0.46 * x + 0.82 * y + 0.33 * z) / len;
             let mut light = (115. + 135. * dot.abs().min(1.)) as u32;
             let mut mat = mat;
+            let mut lighting = None;
             if self.debug_pass != 0 && mat.id != 0 {
                 light = 256;
                 if self.debug_pass == 2 {
@@ -435,15 +530,22 @@ impl Frame {
                     };
                     mat.texture = None;
                 }
-            } else if std::ptr::eq(mesh, &*LIGHT_BOX) {
+            } else if mat.atlas {
+                if can_cull_box {
+                    let dir = [-cam.s * cam.tilt.1, cam.tilt.0, cam.c * cam.tilt.1];
+                    let eye = std::array::from_fn(|i| dir[i] - world[0][i] * cam.inv);
+                    if crate::lighting::dot([x, y, z], eye) <= 0. {
+                        continue;
+                    }
+                }
                 light = 256;
             } else if let Some(m) = mat.finish {
                 use crate::lighting::{illuminate, unit};
                 let pos = std::array::from_fn(|i| (world[0][i] + world[1][i] + world[2][i]) / 3.);
-                let n = if m.sphere && std::ptr::eq(mesh, &*SPHERE) {
-                    unit(std::array::from_fn(|i| {
-                        (pos[i] - offset[i]) / scale[i].powi(2)
-                    }))
+                let n = if sphere {
+                    unit(rotate(std::array::from_fn(|i| {
+                        (tri[0][i] + tri[1][i] + tri[2][i]) / scale[i]
+                    })))
                 } else {
                     unit([x, y, z])
                 };
@@ -451,33 +553,59 @@ impl Frame {
                 let v = unit(std::array::from_fn(|i| dir[i] - pos[i] * cam.inv));
                 // Only cull the closed procedural sphere. Imported models may be
                 // two-sided. Alpha-masked spheres still need their far surface.
-                if m.sphere
-                    && std::ptr::eq(mesh, &*SPHERE)
+                if sphere
                     && (mat.texture.is_none() || m.opaque)
                     && crate::lighting::dot([x, y, z], v) <= 0.
                 {
                     continue;
                 }
-                let n = if let Some(map) = mat.normal {
-                    mapped_normal(n, world, tri, map, mat.uv, m.clamp)
-                } else {
-                    n
+                let shade_at = |pos: [f32; 3], n: [f32; 3], v: [f32; 3]| {
+                    let mut sun = self.sun;
+                    let visible = self.shadows.visibility(pos, mat.id);
+                    sun.power = sun.power.map(|v| v * visible);
+                    let oriented = if crate::lighting::dot(n, v) < 0. {
+                        n.map(|v| -v)
+                    } else {
+                        n
+                    };
+                    sun.diffuse = self.gi.sample(pos, oriented);
+                    sun.reflection = mat.reflection.map(|capture| capture.sample(oriented, v));
+                    illuminate(m, mat.lamps, mat.exposure, pos, n, v, sun)
                 };
-                let mut sun = self.sun;
-                let visible = self.shadows.visibility(pos, mat.id);
-                sun.power = sun.power.map(|v| v * visible);
-                let oriented = if crate::lighting::dot(n, v) < 0. {
-                    n.map(|v| -v)
+                if smooth {
+                    lighting = Some(std::array::from_fn(|i| {
+                        let vertex = tri[i];
+                        let j = (vertex[4] * rows as f32).round() as usize;
+                        let k = if j == 0 || j == rows {
+                            0
+                        } else {
+                            (vertex[3] * cols as f32).round() as usize % cols
+                        };
+                        let cached = &mut self.vertex_light[j * cols + k];
+                        if cached.flags == 0 {
+                            // Inverse transpose of the object's rotation and non-uniform scale.
+                            let normal =
+                                unit(rotate(std::array::from_fn(|a| vertex[a] / scale[a])));
+                            let eye = unit(std::array::from_fn(|a| dir[a] - world[i][a] * cam.inv));
+                            *cached = shade_at(world[i], normal, eye);
+                        }
+                        *cached
+                    }));
                 } else {
-                    n
-                };
-                sun.diffuse = self.gi.sample(pos, oriented);
-                mat.terms = illuminate(m, mat.lamps, mat.exposure, pos, n, v, sun);
+                    let n = if let Some(map) = mat.normal {
+                        mapped_normal(n, world, tri, map, mat.uv, m.clamp)
+                    } else {
+                        n
+                    };
+                    mat.terms = shade_at(pos, n, v);
+                }
             }
             let points: Tri = std::array::from_fn(|i| {
                 cam.vertex(world[i], [tri[i][3] * mat.uv[0], tri[i][4] * mat.uv[1]])
             });
-            if points.iter().all(|p| p[2] * cam.inv <= 0.92) {
+            if let Some(terms) = lighting {
+                self.smooth_triangle(cam, points, terms, &mat);
+            } else if points.iter().all(|p| p[2] * cam.inv <= 0.92) {
                 self.raster(points.map(|v| cam.screen(v, self.w, self.h)), &mat, light)
             } else {
                 let mut clipped = [[0.; 5]; 6];
@@ -552,7 +680,10 @@ impl Frame {
         }
         self.shadow_overflow = !self.shadows.build(scene, lib, origin, sel.is_some());
         let cast = scene.game.sun_shadows && !self.shadow_overflow;
-        if cast {
+        // The procedural city and vehicle also use object ID zero. Only
+        // postpone ground shadows when zero unambiguously means background.
+        let late_ground = cast && drive.is_none() && !scene.game.bay;
+        if cast && !late_ground {
             self.shade_floor(&cam);
         }
         let visible = |o: &crate::Object| sel.is_none() || !o.surface.hidden;
@@ -596,6 +727,7 @@ impl Frame {
             .take(16)
             .collect();
         let maps = self.gi.maps();
+        let reflections = self.gi.captures();
         let mut displayed = std::mem::take(&mut self.lit_maps);
         displayed.set_source(maps.clone());
         let mut cache = std::mem::take(&mut self.graph_cache);
@@ -670,6 +802,7 @@ impl Frame {
                     o.rotation.to_radians(),
                     &LIGHT_BOX,
                     Material {
+                        atlas: true,
                         texture: Some(displayed.get(o.id, &map.tex, albedo.map(|b| b * gain))),
                         tilt: o.tilt,
                         uv: [1.; 2],
@@ -686,6 +819,12 @@ impl Frame {
                 o.rotation.to_radians(),
                 mesh,
                 Material {
+                    atlas: false,
+                    reflection: reflections
+                        .as_ref()
+                        .and_then(|v| v.get(&o.id))
+                        .filter(|r| r.applies(o)),
+                    smooth: None,
                     texture,
                     normal: o.surface.normal.as_ref().and_then(|id| match lib.get(id) {
                         Some(Data::Image(t)) => Some(t),
@@ -752,6 +891,12 @@ impl Frame {
         #[cfg(windows)]
         if held.is_some() {
             self.gpu = held;
+        }
+        if late_ground {
+            self.shade_floor(&cam);
+        }
+        if self.debug_pass == 0 && !self.collision_view && self.edge_aa.unwrap_or(self.gi.ready()) {
+            self.edge_filter.run(&mut self.rgb, w, h);
         }
         if let Some(i) = sel.filter(|_| drive.is_none()) {
             let id = i as u32 + 1;
@@ -1276,4 +1421,58 @@ fn material_working_set_survives_threshold() {
     draw(&mut f, &s);
     assert_eq!(f.cached_graphs(), 1);
     assert_eq!(f.material_bakes, 0);
+}
+
+#[test]
+fn smooth_ellipsoid_clips_and_keeps_stable_picks() {
+    let mut scene = Scene {
+        version: 3,
+        ..Default::default()
+    };
+    scene.objects.truncate(1);
+    let obj = &mut scene.objects[0];
+    obj.position = [0., 2., 0.];
+    obj.scale = [2.5, 2., 1.5];
+    obj.rotation = 22.;
+    obj.tilt = [13., -18.];
+    let m = obj.surface.pbr.get_or_insert_default();
+    m.sphere = true;
+    m.metallic = 0.8;
+    m.roughness = 0.3;
+    let mut cpu = Frame::editor();
+    cpu.pitch = Some(0.);
+    let lib = Library::default();
+    #[cfg(windows)]
+    let mut gpu = Frame::editor();
+    #[cfg(windows)]
+    {
+        gpu.pitch = cpu.pitch;
+        gpu.gpu = Some(d3d::Gpu::new(true).unwrap());
+    }
+    for (zoom, tris) in [(25., 1216), (90., 4992), (240., 4992)] {
+        let view = ([0., 2., 0.], 0., zoom);
+        let dim = (288, 180);
+        cpu.scene(dim, &scene, &lib, view, None, None);
+        assert_eq!(cpu.tris, tris);
+        assert!(!cpu.limited);
+        let unique: std::collections::BTreeSet<_> = cpu
+            .rgb
+            .iter()
+            .zip(&cpu.ids)
+            .filter(|(_, id)| **id == 1)
+            .map(|(&c, _)| c)
+            .collect();
+        assert!(unique.len() > 64);
+        #[cfg(windows)]
+        {
+            gpu.scene(dim, &scene, &lib, view, None, None);
+            assert!(gpu.gpu_active());
+            assert!(
+                cpu.ids.iter().zip(&gpu.ids).filter(|(a, b)| a != b).count() < dim.0 * dim.1 / 1000
+            );
+            assert!(
+                cpu.rgb.iter().zip(&gpu.rgb).filter(|(a, b)| a != b).count() < dim.0 * dim.1 / 100
+            );
+        }
+    }
 }

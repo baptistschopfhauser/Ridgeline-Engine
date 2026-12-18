@@ -2,11 +2,17 @@
 
 Ridgeline is a native Rust 3D editor and game engine. Build a scene, fly through it and press **F5** to play. The Windows build uses a CPU renderer with an experimental D3D11 path. Native Linux validation remains open.
 
-## Horizon | Editor, planet flight and light gallery
+## Lighting update | Ridgeline 0.16
+
+![Realtime gallery with reflected walls and filtered shadows](docs/gallery-realtime.png)
+
+The **Lighting** build includes filtered lightmaps, contact shading and local reflections on glossy spheres. The [gallery comparison](LIGHTING.md) shows matching cameras and CPU timings. Choose **Live** or **Bake** to refresh an older lighting solution. Use **Edge AA** to compare silhouettes.
+
+## Editor and planet flight
 
 ![Ridgeline editor with object search and transform tools](docs/editor.png)
 
-Extract **Ridgeline-Editor-0.16-Horizon.zip** into a writable folder and run **Ridgeline.exe**. This package opens the baked gallery in its own project. Use **Ctrl+P** to search commands or click the globe on the toolbar.
+Extract **Ridgeline-Editor-0.16-Lighting.zip** into a writable folder and run **Ridgeline.exe**. This package opens the baked gallery in its own project. Use **Ctrl+P** to search commands or click the globe on the toolbar.
 
 To update an existing Windows workspace from this source checkout, close the editor and run `.\ci\Install-Editor.ps1 -Workspace ..` from the repository if the parent folder holds your project. The script builds offline, archives the previous executable when needed and installs **Ridgeline.exe** beside **project-data**. [German instructions](docs/guide-de.md)
 
@@ -60,7 +66,7 @@ Explore the street grid or chase the highlighted gate. Take the first right afte
 
 ## Quick start
 
-For the Horizon Windows package, extract the ZIP to a writable folder and launch `Ridgeline.exe`. New projects start on CPU. Existing projects keep their renderer preference. Use `--cpu` to override it. See [save recovery and release scope](RELEASE.md).
+For the Lighting Windows package, extract the ZIP to a writable folder and launch `Ridgeline.exe`. New projects start on CPU. Existing projects keep their renderer preference. Use `--cpu` to override it. See [save recovery and release scope](RELEASE.md).
 
 ### Try Material Lab
 

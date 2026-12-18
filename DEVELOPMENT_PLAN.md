@@ -10,6 +10,13 @@
 
 The Windows CPU editor and exported player have a separate stable build. D3D11 remains experimental. The cross-platform reliability and GPU reviews remain open.
 
+## Lighting follow-up
+
+- [x] Interpolate linear lighting across sphere triangles, filter lightmaps within each box face, shade visible ground and verify CPU/D3D11 coverage. [Renderer](RENDERER.md)
+- [x] Capture the local surroundings for static coated and metallic spheres. Test emitter visibility, owner exclusion, invalid data, movement and older volume loading. [Implementation](src/reflections.rs)
+- [x] Add short-range indirect occlusion, edge filtering and a repeatable [gallery comparison](LIGHTING.md). Verify unchanged object IDs with the filter disabled.
+- [ ] Extend the reference shots to moving occluders, thin walls and multiple distances. Check stability across the sphere detail threshold, automatic resolution changes and Linux.
+
 ## Horizon follow-up
 
 - [x] [Editor](docs/editor.png) with custom icons, tool shortcuts, responsive toolbar, outliner name and ID filter, independent content search and footer notifications. Verified toolbar bounds at 12 widths from 920 to 1320 pixels on Windows.
@@ -38,13 +45,13 @@ The full checklist below separates tests that passed locally from implementation
 | 0.9 — GPU rendering | The CPU backend accepts scene snapshots and reports timings. Windows F8 switching and GPU color and picking comparisons pass. | Native GPU presentation, DX12 and Vulkan, cross-platform visual parity and recovery tests. |
 | 0.10 — Workspace | Two independent scene documents, Ctrl+P asset search, a live top inset, resizable panels and a floating Windows session window. | General docking, physical monitor changes and DPI verification. |
 | 0.11 - Kernel | Parent links, schema checks, simulation, cancellation and static systems. | Full ECS, workspace separation and leak measurement. |
-| 0.12 - Materials | [Material Lab](docs/materials.png), direct lights and [GPU timings](benchmarks/windows-012.txt). | Shadow qualification, per-pixel normal maps, reflection probes, Forward+ and deferred comparison. |
+| 0.12 - Materials | [Material Lab](docs/materials.png), direct lights and [GPU timings](benchmarks/windows-012.txt). | Shadow qualification, per-pixel normal maps, general reflection volumes, Forward+ and deferred comparison. |
 | 0.13 - Viewport | Six views, orbit, triangle sweeps, camera paths, locking and group edits. | DPI, clipped picking and shader cost measurements. |
 | 0.14 - Physics | [Meridian Bay](docs/bay.png), fixed-step replay and box playground. | Character slopes, suspension, general bodies and Rapier comparison. |
 | 0.15 - Assets | Favorites, source recovery, failed refresh protection and bulk fixture. | Large assets, dependency graphs and format coverage. |
 | 0.16 - Graph | [Four presets](docs/graph.png), live texture bake, persistence and source generation. | WGSL compilation, shader diagnostics and advanced shading. |
 
-The Windows Horizon build passed 135 tests, up from 79 at the original 0.16 tag. See [the follow-up checks](FOLLOWUP.md) for subsequent changes. The individual checks below describe the shipped subset. Passing a fixture review does not complete the other tasks in that milestone.
+The Windows Lighting build passed 140 tests, up from 79 at the original 0.16 tag. See [the follow-up checks](FOLLOWUP.md) for subsequent changes. The individual checks below describe the shipped subset. Passing a fixture review does not complete the other tasks in that milestone.
 
 Git records v0.8.0 at b91941f, RC1 work at 12ed03f and the README at b155481. The local origin/main reference pointed to b155481 at review time.
 
@@ -230,7 +237,8 @@ Skip the fetch step when using the vendored offline archive. Run native window t
   - [x] Render sun, point, spot and four-sample area lighting, analytic sky and ground contacts. [Evidence](src/lighting.rs)
   - [x] Rasterize and blend two directional depth maps for the ground and PBR triangles. Test moving objects and budget fallback. [Evidence](src/shadows.rs)
   - [x] Test first-order diffuse probes, matte box charts and editable time and lamp temperature in the [gallery](LIGHTING.md).
-  - [ ] IBL, reflection probes, local light shadow maps, per-pixel receivers and scene AO.
+  - [x] Filtered box lighting, local ambient occlusion and up to four sphere captures. [Comparison](LIGHTING.md)
+  - [ ] HDR environment maps, parallax-corrected reflection volumes, local light shadow maps, per-pixel receivers and scene-wide AO.
 - [ ] **0.12-4** Build a Forward+ path. Prototype deferred lighting against the same test scenes and document the cost of each path.
 
 - [ ] **0.12-G** *In progress* - Release review. Capture a material sphere grid and indoor and outdoor lighting tests. Moving lights update correctly, shadow seams stay within agreed visual tolerances and GPU times are recorded.

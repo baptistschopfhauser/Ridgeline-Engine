@@ -711,7 +711,13 @@ fn gallery_bake_and_capture() {
     let bytes = serde_json::to_vec(&volume).unwrap().len();
     s.irradiance = Some(volume);
     draw(&mut f, &s);
+    assert_eq!(f.gi.reflection_count(), 2);
     let before_save = f.rgb.clone();
+    f.edge_aa = Some(false);
+    draw(&mut f, &s);
+    assert_eq!(ids, f.ids);
+    assert_ne!(before_save, f.rgb);
+    f.edge_aa = None;
     let s: Scene = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
     s.validate().unwrap();
     draw(&mut f, &s);
@@ -779,6 +785,26 @@ fn gallery_bake_and_capture() {
                 f.allocated_bytes()
             );
         }
+        let mut detail = render::Frame::editor();
+        detail.pitch = Some(view.pitch);
+        detail.scene(
+            (1280, 720),
+            &s,
+            &lib,
+            (view.target, view.yaw, 900. / view.distance),
+            None,
+            None,
+        );
+        assert!(!detail.limited);
+        fs::write(
+            dir.join("detail.bgra"),
+            detail
+                .rgb
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
         fs::write(
             dir.join("gallery.json"),
             serde_json::to_vec_pretty(&s).unwrap(),
@@ -786,10 +812,27 @@ fn gallery_bake_and_capture() {
         .unwrap();
         fs::write(dir.join("timing.txt"), &report).unwrap();
         println!("{report}");
+        if std::env::var_os("RIDGELINE_SKIP_STILL").is_some() {
+            return;
+        }
         fs::write(
             dir.join("path.png"),
             world.path_png(view, (960, 540), 16).unwrap(),
         )
         .unwrap();
+    }
+}
+
+#[test]
+fn lighting_controls_leave_the_scene_clean() {
+    let mut a = Studio::new(levels::gallery());
+    let original = a.scene.clone();
+    a.text = "edge aa".into();
+    for state in [Some(false), Some(true), None] {
+        let action = a.commands()[0].1;
+        a.act(action);
+        assert_eq!(a.frame.edge_aa, state);
+        assert_eq!(a.scene, original);
+        assert!(a.history.is_empty() && !a.dirty);
     }
 }

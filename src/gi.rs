@@ -1,6 +1,6 @@
 //! CPU ray queries for small scenes. Geometry is relative to the first
 //! visible object to retain precision when the scene origin is far away.
-use super::{CUBE, Data, Library, SPHERE, Scene};
+use super::{CUBE, Data, Library, SPHERE, Scene, Texture};
 use crate::lighting::{Kind, Lamp, Sun, dot, rgb, unit};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
@@ -270,6 +270,9 @@ impl World {
         best
     }
     fn direct(&self, p: V, n: V, seed: &mut u32) -> V {
+        self.direct_sample(p, n, seed, [0.; 2])
+    }
+    fn direct_sample(&self, p: V, n: V, seed: &mut u32, cell: [f32; 2]) -> V {
         let mut result = [0.; 3];
         let skip_sun = *seed == 0 && !self.cast;
         let mut light = |d: V, power: V, max: f32, id: u32| {
@@ -285,9 +288,14 @@ impl World {
                 continue;
             }
             let mut delta = sub(l.p, p);
-            if l.kind == Kind::Area && *seed != 0 {
-                delta[0] += l.radius * (rand(seed) * 2. - 1.);
-                delta[2] += l.radius * (rand(seed) * 2. - 1.);
+            if l.kind == Kind::Area {
+                let [a, b] = if *seed != 0 {
+                    [rand(seed) * 2. - 1., rand(seed) * 2. - 1.]
+                } else {
+                    cell
+                };
+                delta[0] += l.radius * a;
+                delta[2] += l.radius * b;
             }
             let dist = dot(delta, delta).sqrt();
             let d = unit(delta);
@@ -353,6 +361,10 @@ fn cosine(n: V, seed: &mut u32) -> V {
     )
 }
 
+#[path = "reflections.rs"]
+mod reflections;
+pub(super) use reflections::Capture;
+type Captures = std::sync::Arc<std::collections::BTreeMap<u32, Capture>>;
 // L0 and L1 real spherical harmonics with cosine convolution folded in.
 // For a uniform sphere sample, irradiance/pi = mean(L) + 2 n.dot(mean(L w)).
 type Coeff = [[f32; 3]; 4];
@@ -365,10 +377,14 @@ pub struct Volume {
     step: V,
     sh: Vec<Coeff>,
     maps: Maps,
+    #[serde(default)]
+    reflections: Captures,
 }
 impl Volume {
     pub fn valid(&self) -> bool {
-        self.maps.len() <= 12
+        self.reflections.len() <= reflections::LIMIT
+            && self.reflections.values().all(Capture::valid)
+            && self.maps.len() <= 12
             && self.maps.values().all(Atlas::valid)
             && self.sh.len() == COUNT
             && self.base.iter().all(|x| x.abs() <= 1e9)
@@ -437,6 +453,7 @@ impl World {
             step,
             sh,
             maps: Default::default(),
+            reflections: Default::default(),
         };
         if !v.valid() {
             return Err("Invalid irradiance volume".into());
@@ -478,6 +495,13 @@ fn key(scene: &Scene, lib: &Library, editor: bool) -> u64 {
             .map(f32::to_bits)
             .hash(&mut hash);
         (m.light as u8, m.kelvin, m.sphere, m.opaque, m.clamp).hash(&mut hash);
+        // Changing receiver eligibility must also invalidate live captures.
+        (
+            m.coat,
+            matte(o),
+            o.behavior == crate::runtime::Behavior::Static,
+        )
+            .hash(&mut hash);
     }
     hash.finish()
 }
@@ -492,6 +516,12 @@ pub struct Cache {
     pub ms: f32,
 }
 impl Cache {
+    pub(super) fn captures(&self) -> Option<Captures> {
+        self.active.as_ref().map(|v| v.reflections.clone())
+    }
+    pub fn reflection_count(&self) -> usize {
+        self.active.as_ref().map_or(0, |v| v.reflections.len())
+    }
     pub(super) fn maps(&self) -> Option<Maps> {
         self.active.as_ref().map(|v| v.maps.clone())
     }
@@ -504,6 +534,7 @@ impl Cache {
     pub fn bytes(&self) -> usize {
         self.active.as_ref().map_or(0, |v| {
             v.sh.capacity() * size_of::<Coeff>()
+                + v.reflections.values().map(Capture::bytes).sum::<usize>()
                 + v.maps
                     .values()
                     .map(|m| m.tex.rgb.capacity() * 4)
@@ -521,6 +552,7 @@ impl Cache {
             let same = match (&self.active, &scene.irradiance) {
                 (Some(a), Some(b)) => {
                     std::sync::Arc::ptr_eq(&a.maps, &b.maps)
+                        && std::sync::Arc::ptr_eq(&a.reflections, &b.reflections)
                         && a.sh == b.sh
                         && a.base == b.base
                         && a.min == b.min
@@ -774,6 +806,30 @@ impl Atlas {
             && self.yaw == o.rotation
     }
 }
+/// Bilinear filtering of the six horizontal lightmap charts. Clamp each
+/// footprint to its own face before reading the four neighbours. The fixed
+/// point weights and rounding are shared with the D3D11 tile shader.
+#[inline]
+pub(super) fn filtered(tex: &Texture, u: f32, v: f32) -> u32 {
+    // Texel coordinates are nonnegative and fit in 24.8 fixed point.
+    let side = tex.h as u32;
+    let left = ((u * 6.) as u32).min(5) * side;
+    let x = ((u * (tex.w * 256) as f32 - 127.5) as u32).clamp(left << 8, (left + side - 1) << 8);
+    let y = (((1. - v) * (side * 256) as f32 - 127.5) as u32).min((side - 1) << 8);
+    let i = (x >> 8).min(left + side - 2);
+    let j = (y >> 8).min(side - 2);
+    let fx = x - (i << 8);
+    let fy = y - (j << 8);
+    let at = j as usize * tex.w + i as usize;
+    let mix = |a: u32, b: u32, t: u32| {
+        let pair = |a: u32, b: u32| {
+            (((a & 0xff00ff) * (256 - t) + (b & 0xff00ff) * t + 0x800080) >> 8) & 0xff00ff
+        };
+        pair(a, b) | ((pair(a >> 8, b >> 8) & 255) << 8)
+    };
+    let row = |p: usize| mix(tex.rgb[p], tex.rgb[p + 1], fx);
+    mix(row(at), row(at + tex.w), fy)
+}
 pub(super) fn box_mesh() -> crate::assets::Mesh {
     let mut tris = CUBE.tris.clone();
     for tri in &mut tris {
@@ -793,6 +849,17 @@ pub(super) fn box_mesh() -> crate::assets::Mesh {
     }
 }
 impl World {
+    // Visibility for indirect light only. The direct term already tests
+    // shadow rays. Distance weighting avoids darkening the whole room.
+    fn local_visibility(&self, p: V, rays: &[V], owner: u32) -> f32 {
+        let mut blocked = 0.;
+        for &d in rays {
+            if let Some((t, _)) = self.hit(p, d, 1.5, owner) {
+                blocked += (1. - t / 1.5).powi(2);
+            }
+        }
+        1. - 0.88 * blocked / rays.len() as f32
+    }
     fn solve(&self, scene: &Scene, editor: bool, samples: usize) -> Result<Volume, String> {
         let mut volume = self.probes(samples)?;
         let mut maps = std::collections::BTreeMap::new();
@@ -816,7 +883,7 @@ impl World {
                 break;
             }
             let size = o.scale.map(|x| x as f32);
-            if !(0..3).any(|i| size[i] * size[(i + 1) % 3] >= 10.) {
+            if !(0..3).any(|i| size[i] * size[(i + 1) % 3] >= 4.) {
                 continue;
             }
             let axes = o.axes().map(|a| a.map(|x| x as f32));
@@ -831,6 +898,17 @@ impl World {
                 // Lower sampling density on thin edges.
                 let nx = h.min((size[u] * 10.).ceil() as usize).max(1);
                 let ny = h.min((size[v] * 10.).ceil() as usize).max(1);
+                let count = if samples < 100 { 3 } else { 10 };
+                let rays: Vec<_> = (0..count)
+                    .map(|j| {
+                        let r = ((j as f32 + 0.5) / count as f32).sqrt();
+                        let (s, c) = (2.3999631 * j as f32).sin_cos();
+                        add(
+                            scale(n, (1. - r * r).sqrt()),
+                            add(scale(axes[u], r * c), scale(axes[v], r * s)),
+                        )
+                    })
+                    .collect();
                 for y in 0..ny {
                     for x in 0..nx {
                         let p = add(
@@ -840,7 +918,25 @@ impl World {
                             ),
                             scale(axes[v], size[v] * ((y as f32 + 0.5) / ny as f32 - 0.5)),
                         );
-                        let light = add(volume.sample(p, n), self.direct(p, n, &mut 0));
+                        let indirect =
+                            scale(volume.sample(p, n), self.local_visibility(p, &rays, o.id));
+                        let direct = if samples < 100 {
+                            self.direct(p, n, &mut 0)
+                        } else {
+                            // Stratify the texel and square emitter in different
+                            // orders. Avoid noise and correlated area-light rays.
+                            let mut sum = [0.; 3];
+                            for (a, b) in [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] {
+                                let dx = scale(axes[u], a * 0.5 * size[u] / nx as f32);
+                                let dy = scale(axes[v], b * 0.5 * size[v] / ny as f32);
+                                sum = add(
+                                    sum,
+                                    self.direct_sample(add(p, add(dx, dy)), n, &mut 0, [b, -a]),
+                                );
+                            }
+                            scale(sum, 0.25)
+                        };
+                        let light = add(indirect, direct);
                         let [r, g, b] = light.map(encode);
                         let c = 0xff000000 | (r << 16) | (g << 8) | b;
                         for row in y * h / ny..(y + 1) * h / ny {
@@ -862,6 +958,7 @@ impl World {
             );
         }
         volume.maps = std::sync::Arc::new(maps);
+        volume.reflections = reflections::capture(self, &volume, scene, editor, samples >= 100);
         Ok(volume)
     }
 }
@@ -937,6 +1034,8 @@ mod tests {
         assert_eq!(face.id, s.objects[0].id);
         assert!((w.hit(p, d, 100., face.id).unwrap().0 - 5.).abs() < 1e-5);
         assert!(w.hit(p, [1., 0., 0.], 100., 0).is_none());
+        assert_eq!(w.local_visibility(p, &[d], 0), 1.);
+        assert!(w.local_visibility([0., 0., 1.02], &[d], 0) < 0.2);
         let dir = w.sun.dir;
         assert_eq!(w.direct(scale(dir, -4.), dir, &mut 42), [0.; 3]);
         assert!(w.direct(scale(dir, 4.), dir, &mut 42)[0] > 0.);
@@ -949,6 +1048,7 @@ mod tests {
             step: [1.; 3],
             sh: vec![[[0.; 3]; 4]; COUNT],
             maps: Default::default(),
+            reflections: Default::default(),
         };
         for (i, c) in v.sh.iter_mut().enumerate() {
             c[0] = [(i % D[0]) as f32, 1., 1.];
@@ -1057,4 +1157,25 @@ fn atlas_rejection_and_exposure() {
         .pop();
     s.irradiance = Some(v);
     assert!(s.validate().is_err());
+}
+
+#[test]
+fn filter_interpolates_without_crossing_chart_edges() {
+    let mut tex = Texture {
+        w: 24,
+        h: 4,
+        rgb: vec![0xff000000; 24 * 4],
+    };
+    for row in tex.rgb.as_chunks_mut::<24>().0 {
+        row[1] = 0xffffffff;
+        row[4..8].fill(0xff00ff00);
+        row[20..24].fill(0xffff0000);
+    }
+    assert_eq!(filtered(&tex, 1. / 24., 0.5), 0x808080);
+    assert_eq!(filtered(&tex, (1. - 0.0001) / 6., 0.), 0);
+    assert_eq!(filtered(&tex, (1. + 0.0001) / 6., 1.), 0x00ff00);
+    assert_eq!(filtered(&tex, 1., 1.), 0xff0000);
+    tex.rgb[0] = 0xff6633ff;
+    assert_eq!(filtered(&tex, 0., 1.), 0x6633ff);
+    assert_eq!(filtered(&tex, 0., 0.75), 0x331a80);
 }

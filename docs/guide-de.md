@@ -4,7 +4,7 @@
 
 ## Lokalen Editor aktualisieren
 
-Im Arbeitsordner startet **Ridgeline.exe** das Projekt aus dem benachbarten Ordner **project-data**. Der Editor in **Builds\Ridgeline-Horizon** öffnet die separate Lichtgalerie. **dist** enthält die ZIP-Pakete. **Archive** enthält frühere Versionen, **backups** die Projektsicherungen.
+Im Arbeitsordner startet **Ridgeline.exe** das Projekt aus dem benachbarten Ordner **project-data**. Der Editor in **Builds\Ridgeline-Lighting** öffnet die separate Lichtgalerie. **dist** enthält die ZIP-Pakete. **Archive** enthält frühere Versionen, **backups** die Projektsicherungen.
 
 Für ein Update aus dem Quellcode schließt du den Editor und führst im Arbeitsordner mit dem Unterordner **Ridgeline-Engine** diesen PowerShell-Befehl aus.
 
@@ -13,6 +13,12 @@ Für ein Update aus dem Quellcode schließt du den Editor und führst im Arbeits
 ~~~
 
 Der Befehl baut den lokalen Rust-Code mit Cargo im Offline-Modus. Er vergleicht die Prüfsummen, sichert die bisherige EXE bei Bedarf unter **Archive\Editors** und ersetzt nur die EXE im Arbeitsordner. Die Projektdateien bleiben erhalten. Ein normales Cargo-Build aktualisiert lediglich das Build-Verzeichnis im Repository.
+
+## Update für die Lichtgalerie
+
+Im Editor öffnest du die Beleuchtung über **Strg+P** und **Lighting panel**. Bei einer älteren Galerie schaltest du auf **Live** oder drückst **Bake**, um die neuen Reflexionen und Kontaktschatten zu berechnen. Erst das Speichern übernimmt das Backergebnis dauerhaft. Die Schaltfläche **Edge AA** wechselt zwischen automatischer Kantenglättung, Aus und Ein.
+
+![Lichtgalerie mit lokalen Reflexionen](gallery-realtime.png)
 
 ## Horizon in Ridgeline 0.16
 

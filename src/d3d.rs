@@ -373,9 +373,13 @@ impl Gpu {
             light,
             mat.id,
             self.slots as u32,
-            mat.terms.flags,
+            mat.terms.flags | (u32::from(mat.atlas) << 3) | (u32::from(mat.smooth.is_some()) << 4),
         ]);
-        if mat.terms.flags != 0 {
+        if let Some(gradient) = mat.smooth {
+            for row in gradient {
+                self.words.extend(row.map(f32::to_bits));
+            }
+        } else if mat.terms.flags != 0 {
             self.words.extend(mat.terms.mul.map(f32::to_bits));
             self.words.extend(mat.terms.add.map(f32::to_bits));
         }

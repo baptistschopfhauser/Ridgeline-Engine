@@ -2,7 +2,7 @@
 
 [All 345 requests](FEATURE_BACKLOG.csv) | [Versioned delivery plan](DEVELOPMENT_PLAN.md) | [Lighting guide](LIGHTING.md) | [Planet flight and terrain plan](PLANET.md)
 
-This expansion tracks 17 categories. Filter by **Work item** to count 342 distinct tasks. Cloud shadows, traced reflections and traced shadows each appear twice. Every original entry retains its own source ID. The 77 partial tasks have code references and limited scope. The other 265 are planned. An implementation needs a recorded acceptance run before it can move to Done. A partial task can be useful today without completing an entire rendering technique.
+This expansion tracks 17 categories. Filter by **Work item** to count 342 distinct tasks. Cloud shadows, traced reflections and traced shadows each appear twice. Every original entry retains its own source ID. The 82 partial tasks have code references and limited scope. The other 260 are planned. An implementation needs a recorded acceptance run before it can move to Done. A partial task can be useful today without completing an entire rendering technique.
 
 ## Order of work
 
@@ -22,7 +22,7 @@ Waves describe a proposed engineering order. They do not assign these features t
 1. Measure light leaks across thin walls in the gallery. Add per-probe visibility, invalid-probe rejection and partial updates. Keep the reference bake and pin the lighting snapshot during comparisons.
 2. Add UV chart generation, padding and mip tests for imported meshes. Move large maps to referenced build assets and validate missing-data recovery.
 3. Add a linear HDR render target, per-pixel normals and depth in a shared pass. Compare tiled and clustered direct lighting against the current sixteen-lamp path.
-4. Evaluate reflection captures, HDR environments, screen-space occlusion and temporal history. Measure disocclusion, bright moving objects and off-screen sources independently.
+4. Extend sphere captures to room probes with parallax correction. Evaluate HDR environments, screen-space occlusion and temporal history. Measure disocclusion, bright moving objects and off-screen sources independently.
 5. Compare alternative GI and shadow algorithms under the same budgets. Keep platform-specific extensions behind capability checks.
 
 ## Acceptance matrix
@@ -32,8 +32,8 @@ The CSV has stable IDs, source links, partial capability notes, priority waves a
 | Category | Entries | Partial | Acceptance scene or check |
 | --- | ---: | ---: | --- |
 | Lighting | 42 | 19 | Use the gallery at 06, 12, 17 and 22 hours. Move an occluder, switch off the key and check the neutral wall for bounce. Record update latency, frame time and probe memory. |
-| Shadows & Occlusion | 23 | 9 | Sweep a grazing sun across thin walls and both cascade edges. Measure acne, missing contact, seams, penumbra width and GPU time at two resolutions. |
-| Reflections | 13 | 4 | Move past copper, glass and rough metal. Include a mirror with an off-screen object. Compare fallback transitions, energy and ghosting to a reference. |
+| Shadows & Occlusion | 23 | 11 | Sweep a grazing sun across thin walls and both cascade edges. Measure acne, missing contact, seams, penumbra width and GPU time at two resolutions. |
+| Reflections | 13 | 6 | Move past copper, glass and rough metal. Include a mirror with an off-screen object. Compare fallback transitions, energy and ghosting to a reference. |
 | Ray Tracing & Path Tracing | 15 | 7 | Compare accelerated intersections with brute force including near-parallel and large-coordinate rays. Check repeatability, noise, convergence, time and memory at fixed resolution. |
 | Materials & Surfaces | 44 | 14 | Author a swatch grid, save and reopen it, then export a player. Compare linear response at grazing angles, texture orientation and seams on CPU and GPU. |
 | Geometry & Detail | 27 | 4 | Traverse a dense district in both directions. Capture visibility correctness, silhouette error, popping, residency, uploads and frame-time tails. |
@@ -41,7 +41,7 @@ The CSV has stable IDs, source links, partial capability notes, priority waves a
 | Water | 12 | 1 | Cross the surface and approach a shallow shoreline. Verify depth, intersections, reflection continuity, wave speed and stable playback at two frame rates. |
 | Foliage & Nature | 16 | 2 | Regenerate a seeded hillside, cross it on foot and in a vehicle. Compare placement, coverage, wind phase, LOD transitions and draw cost. |
 | Post-Processing & Camera | 27 | 4 | Capture an exposure chart, bright windows and moving foreground at fixed settings. Check highlight roll-off, clipping, focus transitions and repeatable output. |
-| Anti-Aliasing & Upscaling | 13 | 1 | Replay a thin fence and crossing traffic at 50, 75 and 100 percent scale. Check edges, history rejection, HUD sharpness, latency and ID picking. |
+| Anti-Aliasing & Upscaling | 13 | 2 | Replay a thin fence and crossing traffic at 50, 75 and 100 percent scale. Check edges, history rejection, HUD sharpness, latency and ID picking. |
 | Animation & Characters | 24 | 1 | Import a rig, traverse stairs and a slope, turn, jump and enter a car. Measure sliding and joint errors on two body types and during save and reload. |
 | VFX & Physics | 15 | 2 | Replay a collision at 30, 60 and 144 display frames per second. Check fixed-step events, lifetime, determinism where applicable, peak resource use and cleanup. |
 | Game Feel | 14 | 3 | Replay the same input sequence in Neon Courier across three refresh rates. Measure response windows, recovery and camera comfort. Verify reduced-motion options. |
