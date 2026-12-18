@@ -785,6 +785,27 @@ fn gallery_bake_and_capture() {
                 f.allocated_bytes()
             );
         }
+        if std::env::var_os("RIDGELINE_REQUIRE_GPU").is_some() {
+            let mut measure = |name: &str, scene:&Scene| {
+                let mut g = render::Frame::editor();
+                g.pitch = Some(view.pitch);
+                g.set_gpu(true);
+                for _ in 0..5 { draw(&mut g,scene); }
+                let mut times = Vec::new();
+                let mut shader = Vec::new();
+                for _ in 0..61 {
+                    let t = Instant::now();
+                    draw(&mut g, scene);
+                    times.push(t.elapsed().as_secs_f64()*1000.);
+                    if let Some(ms) = g.dispatch_ms() { shader.push(ms); }
+                }
+                assert!(g.gpu_active());
+                times.sort_by(f64::total_cmp);
+                shader.sort_by(f64::total_cmp);
+                report += &format!("D3D11 {name} incl readback p50 {:.3} ms p95 {:.3} ms p99 {:.3} ms, {} bytes, GPU median {:?} ms\n",times[30],times[57],times[60],g.readback_bytes(),shader.get(shader.len()/2));
+            };
+            measure("baked",&s);
+        }
         let mut detail = render::Frame::editor();
         detail.pitch = Some(view.pitch);
         detail.scene(

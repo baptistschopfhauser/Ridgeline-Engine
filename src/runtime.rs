@@ -27,6 +27,9 @@ pub struct Game {
     pub bay: bool,
     #[serde(default)]
     pub exposure: f32,
+    /// None preserves the original per-material display transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub film: Option<crate::film::Settings>,
     #[serde(default)]
     pub free_camera: bool,
     #[serde(default)]

@@ -91,7 +91,10 @@ fn linear(c: f32) -> f32 {
     }
 }
 pub(crate) fn rgb(c: u32) -> V {
-    [16, 8, 0].map(|s| linear(((c >> s) & 255) as f32 / 255.))
+    static DECODE: std::sync::LazyLock<[f32;256]>=std::sync::LazyLock::new(||
+        std::array::from_fn(|i| linear(i as f32 / 255.)));
+    let table = &*DECODE;
+    [16, 8, 0].map(|s| table[((c >> s) & 255) as usize])
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Lamp {
@@ -130,19 +133,12 @@ impl Terms {
     pub fn evaluate(self, c: u32) -> u32 {
         self.evaluate_linear(rgb(c))
     }
+    #[inline]
+    pub fn radiance(self, base: V) -> V {
+        std::array::from_fn(|i| (base[i]*self.mul[i]+self.add[i]).max(0.))
+    }
     pub fn evaluate_linear(self, base: V) -> u32 {
-        let mut result = 0;
-        for (i, b) in base.into_iter().enumerate() {
-            let x = (b * self.mul[i] + self.add[i]).max(0.);
-            let y = x / (1. + x);
-            let srgb = if y <= 0.0031308 {
-                12.92 * y
-            } else {
-                1.055 * y.powf(1. / 2.4) - 0.055
-            };
-            result = (result << 8) | ((srgb * 255.).round() as u32).min(255);
-        }
-        result
+        crate::film::display(self.radiance(base), false)
     }
 }
 pub(crate) fn illuminate(

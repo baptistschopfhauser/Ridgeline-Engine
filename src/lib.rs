@@ -15,6 +15,7 @@ pub mod assets;
 pub mod bay;
 mod collision;
 pub mod courier;
+pub mod film;
 mod glb;
 pub mod globe;
 pub mod graph;
@@ -201,6 +202,11 @@ impl Scene {
     }
     pub fn validate(&self) -> io::Result<()> {
         let mut ids = std::collections::HashSet::new();
+        if let Some(camera) = self.game.film
+            && (self.version < 3 || !camera.valid())
+        {
+            return Err(io::Error::other("Film settings require schema 3 and valid camera parameters"));
+        }
         if self.game.lens.is_some_and(|[p, d]| {
             self.version < 3 || !(-1.54..=1.54).contains(&p) || !(0.1..=10000.).contains(&d)
         }) || self.game.hour.is_some_and(|h| h >= 24)
