@@ -8,6 +8,8 @@ Ridgeline is a native Rust 3D editor and game engine. Build a scene, fly through
 
 Extract **Ridgeline-Editor-0.16-Horizon.zip** into a writable folder and run **Ridgeline.exe**. This package opens the baked gallery in its own project. Use **Ctrl+P** to search commands or click the globe on the toolbar.
 
+To update an existing Windows workspace from this source checkout, close the editor and run `.\ci\Install-Editor.ps1 -Workspace ..` from the repository if the parent folder holds your project. The script builds offline, archives the previous executable when needed and installs **Ridgeline.exe** beside **project-data**. [German instructions](docs/guide-de.md)
+
 - [Planet flight](PLANET.md) explores an Earth-sized procedural sphere from two metres above the ocean to orbit. Press **1** through **4** to switch altitude, **Esc** to return.
 - [Light gallery](LIGHTING.md) covers live diffuse probes, baked lighting, time of day and CPU path-traced stills.
 - [Development plan](DEVELOPMENT_PLAN.md) and [feature roadmap](FEATURE_ROADMAP.md) track verified work and open milestones.

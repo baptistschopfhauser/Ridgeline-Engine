@@ -2,6 +2,18 @@
 
 [Zurück zur Übersicht](../README.md)
 
+## Lokalen Editor aktualisieren
+
+Im Arbeitsordner startet **Ridgeline.exe** das Projekt aus dem benachbarten Ordner **project-data**. Der Editor in **Builds\Ridgeline-Horizon** öffnet die separate Lichtgalerie. **dist** enthält die ZIP-Pakete. **Archive** enthält frühere Versionen, **backups** die Projektsicherungen.
+
+Für ein Update aus dem Quellcode schließt du den Editor und führst im Arbeitsordner mit dem Unterordner **Ridgeline-Engine** diesen PowerShell-Befehl aus.
+
+~~~powershell
+.\Ridgeline-Engine\ci\Install-Editor.ps1 -Workspace .
+~~~
+
+Der Befehl baut den lokalen Rust-Code mit Cargo im Offline-Modus. Er vergleicht die Prüfsummen, sichert die bisherige EXE bei Bedarf unter **Archive\Editors** und ersetzt nur die EXE im Arbeitsordner. Die Projektdateien bleiben erhalten. Ein normales Cargo-Build aktualisiert lediglich das Build-Verzeichnis im Repository.
+
 ## Horizon in Ridgeline 0.16
 
 Entpacke das Editor-Paket in einen eigenen, beschreibbaren Ordner und starte **Ridgeline.exe**. Es enthält ein separates Projekt mit der Lichtgalerie. Du kannst direkt **F5** drücken und mit **Esc** zum Bearbeiten zurückkehren. Die vorhandenen Projekte liegen weiterhin in ihren bisherigen Ordnern.
