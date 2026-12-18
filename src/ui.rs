@@ -99,7 +99,12 @@ impl Studio {
             let mut street_pitch = None;
             let mut view = if let Some(rt) = &self.runtime {
                 let (pos, angle) = rt.display_pose(self.acc / openworld_engine::STEP);
-                let zoom = if rt.car.is_some() {
+                let zoom = if rt.car.is_none()
+                    && let Some([pitch, distance]) = rt.scene().game.lens
+                {
+                    street_pitch = Some(pitch);
+                    dim.1 as f64 * 1.25 / distance * (self.play_zoom / 24.)
+                } else if rt.car.is_some() {
                     pose = Some((pos, angle));
                     self.play_zoom.clamp(17., 48.)
                 } else {
@@ -152,7 +157,15 @@ impl Studio {
             self.perf.update(&self.frame, dim);
             self.ms = start.elapsed().as_secs_f32() * 1000.;
             self.perf.record(self.ms);
-            self.repaint = false;
+            self.repaint = self.frame.gi.pending()
+                || self.inset.as_ref().is_some_and(|f| {
+                    f.gi.pending()
+                        && !play
+                        && !immersive
+                        && self.inspect.is_none()
+                        && dim.0 >= 420
+                        && dim.1 >= 250
+                });
         }
         self.frame.present(&self.perf.presentation, &g, left, top);
         self.widget_image(&g);
@@ -745,9 +758,19 @@ impl Studio {
                 false,
             );
             button(r - 99, 59, 93, "Play Here", PlayHere, false);
-            if r - left > 835 {
+            if r - left > 624 {
+                button(
+                    left + 404,
+                    59,
+                    103,
+                    "Lighting",
+                    Dock(4),
+                    self.browser && self.layout.dock == 4,
+                );
+            }
+            if r - left > 943 {
                 g.text(
-                    left + 414,
+                    left + 523,
                     64,
                     DIM,
                     match self.tool {
@@ -1131,7 +1154,14 @@ impl Studio {
                     m.opaque,
                 );
                 button(r + 121, 442, 101, "Reset", ResetMaterial, false);
-                g.text(r + 15, 487, DIM, "Roughness 0.04 - 1");
+                button(
+                    r + 14,
+                    480,
+                    208,
+                    "Scene lighting",
+                    Dock(4),
+                    self.browser && self.layout.dock == 4,
+                );
                 g.text(r + 15, 511, DIM, "Exposure -8 to +8 EV");
             } else if self.material {
                 let tex = o
@@ -1296,10 +1326,113 @@ impl Studio {
             button(110, y + 8, 92, "Console", Dock(1), self.layout.dock == 1);
             button(208, y + 8, 106, "Timeline", Dock(2), self.layout.dock == 2);
             #[cfg(windows)]
-            if r > 700 && self.layout.dock != 3 {
+            if r > 700 && self.layout.dock < 3 {
                 button(r - 102, y + 8, 90, "Float", Detach, false);
             }
-            if self.layout.dock == 3 {
+            if self.layout.dock == 4 {
+                let live = self.scene.game.live_gi;
+                let baked = self.scene.irradiance.is_some();
+                let hour = self.scene.game.hour;
+                let kelvin = self
+                    .scene
+                    .objects
+                    .get(self.sel)
+                    .and_then(|o| o.surface.pbr)
+                    .map_or(0, |m| m.kelvin);
+                button(324, y + 8, 92, "Lighting", Dock(4), true);
+                button(425, y + 8, 117, "Light gallery", Gallery, false);
+                button(
+                    550,
+                    y + 8,
+                    112,
+                    if self.light_job.is_some() {
+                        "Working..."
+                    } else {
+                        "Path PNG"
+                    },
+                    PathCapture,
+                    false,
+                );
+                g.block(12, y + 43, r - 24, 1, TILE);
+                g.text(18, y + 56, DIM, "INDIRECT");
+                for (i, (label, a, on)) in [
+                    ("Off", GiOff, !live && !baked),
+                    ("Live", LiveGi, live),
+                    ("Bake", BakeGi, baked),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    button(122 + 79 * i as i32, y + 51, 72, label, a, on);
+                }
+                let state = if let Some(e) = &self.frame.gi.error {
+                    short(e, 38)
+                } else if self.frame.gi.pending() {
+                    "Updating 144 probes...".into()
+                } else if live {
+                    format!("144 probes   /   {:.1} ms worker", self.frame.gi.ms)
+                } else if baked {
+                    "144 probes   /   Static".into()
+                } else {
+                    "Ambient only".into()
+                };
+                g.text(368, y + 56, ACCENT, &state);
+                g.text(18, y + 93, DIM, "SUN / SKY");
+                for (i, (label, value)) in [
+                    ("Default", None),
+                    ("Dawn", Some(6)),
+                    ("Noon", Some(12)),
+                    ("Gold", Some(17)),
+                    ("Night", Some(22)),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    button(
+                        122 + 79 * i as i32,
+                        y + 88,
+                        72,
+                        label,
+                        Hour(value),
+                        hour == value,
+                    );
+                }
+                button(
+                    519,
+                    y + 88,
+                    142,
+                    "Sun shadows",
+                    SunShadows,
+                    self.scene.game.sun_shadows,
+                );
+                g.text(18, y + 130, DIM, "LAMP");
+                for (i, k) in [0, 2200, 3200, 4500, 6500, 9000].into_iter().enumerate() {
+                    let label = if k == 0 {
+                        "Tint".into()
+                    } else {
+                        format!("{k} K")
+                    };
+                    button(
+                        122 + 91 * i as i32,
+                        y + 125,
+                        84,
+                        &label,
+                        Kelvin(k),
+                        k == kelvin,
+                    );
+                }
+                if r > 855 {
+                    g.block(680, y + 51, 1, 100, TILE);
+                    g.text(696, y + 57, DIM, "SCENE TIME");
+                    g.text(
+                        696,
+                        y + 89,
+                        TEXT,
+                        &hour.map_or("Default".into(), |h| format!("{h:02}:00")),
+                    );
+                    g.text(696, y + 127, DIM, "Ctrl+P   Hour 16");
+                }
+            } else if self.layout.dock == 3 {
                 use openworld_engine::graph::{NAMES, Node::*};
                 button(324, y + 8, 92, "Graph", Dock(3), true);
                 button(423, y + 8, 72, "Zoom", GraphZoom, self.graph_zoom);

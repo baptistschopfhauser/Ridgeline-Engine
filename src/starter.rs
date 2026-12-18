@@ -5,6 +5,13 @@ use std::{
     path::Path,
 };
 pub(super) fn png(pixel: impl Fn(usize, usize) -> [u8; 3]) -> io::Result<Vec<u8>> {
+    image_png(128, 128, pixel)
+}
+pub(crate) fn image_png(
+    w: usize,
+    h: usize,
+    pixel: impl Fn(usize, usize) -> [u8; 3],
+) -> io::Result<Vec<u8>> {
     use flate2::{Compression, write::ZlibEncoder};
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut chunk = |tag: &[u8], bytes: &[u8]| {
@@ -14,11 +21,15 @@ pub(super) fn png(pixel: impl Fn(usize, usize) -> [u8; 3]) -> io::Result<Vec<u8>
         png.extend_from_slice(bytes);
         png.extend_from_slice(&crc32fast::hash(&png[p..]).to_be_bytes());
     };
-    chunk(b"IHDR", &[0, 0, 0, 128, 0, 0, 0, 128, 8, 2, 0, 0, 0]);
+    let mut header = vec![];
+    header.extend_from_slice(&(w as u32).to_be_bytes());
+    header.extend_from_slice(&(h as u32).to_be_bytes());
+    header.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(b"IHDR", &header);
     let mut z = ZlibEncoder::new(vec![], Compression::fast());
-    for y in 0..128 {
+    for y in 0..h {
         z.write_all(&[0])?;
-        for x in 0..128 {
+        for x in 0..w {
             z.write_all(&pixel(x, y))?
         }
     }

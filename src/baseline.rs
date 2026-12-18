@@ -675,3 +675,121 @@ fn courier_editor_camera_and_restart() {
     assert_eq!(a.scene, original);
     assert!(a.fly.anchor.is_none());
 }
+
+#[test]
+fn gallery_bake_and_capture() {
+    use render::gi::{self, View, World};
+    let mut s = levels::gallery();
+    s.validate().unwrap();
+    s.game.live_gi = false;
+    let lib = Library::default();
+    let mut f = render::Frame::editor();
+    let view = View {
+        target: [0., 2.15, -10.],
+        yaw: 0.,
+        pitch: 0.19,
+        distance: 13.6,
+        ev: 0.,
+    };
+    f.pitch = Some(view.pitch);
+    let draw = |f: &mut render::Frame, scene: &Scene| {
+        f.scene(
+            (640, 360),
+            scene,
+            &lib,
+            (view.target, view.yaw, 450. / view.distance),
+            None,
+            None,
+        )
+    };
+    draw(&mut f, &s);
+    let direct = f.rgb.clone();
+    let ids = f.ids.clone();
+    let start = Instant::now();
+    let volume = gi::bake(&s, &lib).unwrap();
+    let ms = start.elapsed().as_secs_f64() * 1000.;
+    let bytes = serde_json::to_vec(&volume).unwrap().len();
+    s.irradiance = Some(volume);
+    draw(&mut f, &s);
+    let before_save = f.rgb.clone();
+    let s: Scene = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    s.validate().unwrap();
+    draw(&mut f, &s);
+    assert_eq!(f.ids, ids);
+    assert_ne!(direct, f.rgb);
+    assert_eq!(before_save, f.rgb);
+    #[cfg(windows)]
+    if std::env::var_os("RIDGELINE_REQUIRE_GPU").is_some() {
+        let mut gpu = render::Frame::editor();
+        gpu.set_gpu(true);
+        gpu.pitch = Some(view.pitch);
+        draw(&mut gpu, &s);
+        assert!(gpu.gpu_active());
+        let mismatch = f.ids.iter().zip(&gpu.ids).filter(|(a, b)| a != b).count();
+        let difference = f.rgb.iter().zip(&gpu.rgb).filter(|(a, b)| a != b).count();
+        assert!(mismatch < ids.len() / 1000, "{mismatch} id differences");
+        assert!(
+            difference < ids.len() / 100,
+            "{difference} color differences"
+        );
+    }
+    let world = World::build(&s, &lib, true).unwrap();
+    let preview = world.path_png(view, (64, 36), 2).unwrap();
+    assert_eq!(preview, world.path_png(view, (64, 36), 2).unwrap());
+    if let Some(dir) = std::env::var_os("RIDGELINE_GALLERY") {
+        let dir = Path::new(&dir);
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join("direct.bgra"),
+            direct
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("baked.bgra"),
+            f.rgb
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let mut unlit = s.clone();
+        unlit.irradiance = None;
+        let mut report = format!(
+            "640x360 CPU, {} triangles, {} bytes JSON, bake {:.2} ms\n",
+            world.triangles(),
+            bytes,
+            ms
+        );
+        for (name, scene) in [("direct", &unlit), ("baked", &s)] {
+            draw(&mut f, scene);
+            let mut times = vec![];
+            for _ in 0..31 {
+                let t = Instant::now();
+                draw(&mut f, scene);
+                times.push(t.elapsed().as_secs_f64() * 1000.);
+            }
+            times.sort_by(f64::total_cmp);
+            report += &format!(
+                "{name} median {:.3} ms, p95 {:.3} ms, host buffers {} bytes\n",
+                times[15],
+                times[29],
+                f.allocated_bytes()
+            );
+        }
+        fs::write(
+            dir.join("gallery.json"),
+            serde_json::to_vec_pretty(&s).unwrap(),
+        )
+        .unwrap();
+        fs::write(dir.join("timing.txt"), &report).unwrap();
+        println!("{report}");
+        fs::write(
+            dir.join("path.png"),
+            world.path_png(view, (960, 540), 16).unwrap(),
+        )
+        .unwrap();
+    }
+}

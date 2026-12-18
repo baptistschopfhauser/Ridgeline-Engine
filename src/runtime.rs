@@ -16,6 +16,13 @@ pub struct Game {
     pub courier: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sun_shadows: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hour: Option<u8>,
+    #[serde(default)]
+    pub live_gi: bool,
+    /// Optional free-camera pitch in radians and distance to the target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens: Option<[f64; 2]>,
     #[serde(default)]
     pub bay: bool,
     #[serde(default)]

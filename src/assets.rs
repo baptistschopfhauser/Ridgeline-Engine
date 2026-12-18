@@ -17,7 +17,7 @@ pub struct Mesh {
     pub tris: Vec<Tri>,
     pub size: [f64; 3],
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Texture {
     pub w: usize,
     pub h: usize,
@@ -37,7 +37,7 @@ pub struct Item {
     pub path: PathBuf,
     pub preview: Arc<Vec<u32>>,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Library {
     pub disk_hits: usize,
     pub reused: usize,

@@ -91,9 +91,12 @@ impl Frame {
             let down = p + q * v;
             if down <= 0. {
                 let t = (-down * 2.).min(1.);
-                let channel = |a: f64, b: f64| (a + (b - a) * t) as u32;
+                let channel =
+                    |a: f64, b: f64, i: usize| ((a + (b - a) * t) * self.sun.sky[i] as f64) as u32;
                 row.fill(
-                    (channel(184., 49.) << 16) | (channel(208., 86.) << 8) | channel(216., 132.),
+                    (channel(184., 49., 0) << 16)
+                        | (channel(208., 86., 1) << 8)
+                        | channel(216., 132., 2),
                 );
                 continue;
             }

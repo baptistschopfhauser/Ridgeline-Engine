@@ -634,6 +634,19 @@ fn editor_snapshot() {
         .unwrap();
         app.standalone = false;
         app.act(Action::Play);
+        app.act(Action::Gallery);
+        app.status = "Light gallery   /   Baked lighting".into();
+        app.notice = None;
+        app.scene.game.live_gi = false;
+        app.scene.irradiance = Some(render::gi::bake(&app.scene, &app.lib).unwrap());
+        app.draw(Canvas(dc), w, h);
+        GdiFlush();
+        fs::write(
+            "target/lighting.bgra",
+            std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
+        )
+        .unwrap();
+        app.act(Action::Dock(0));
         app.act(Action::Lab);
         app.draw(Canvas(dc), w, h);
         GdiFlush();

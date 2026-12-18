@@ -3,6 +3,8 @@ mod bay_render;
 #[cfg(windows)]
 #[path = "d3d.rs"]
 mod d3d;
+#[path = "gi.rs"]
+pub mod gi;
 #[path = "ground.rs"]
 mod ground;
 #[path = "shadows.rs"]
@@ -36,6 +38,9 @@ f 5/1 8/2 4/3 1/4",
 #[derive(Default)]
 pub struct Frame {
     shadows: shadows::Maps,
+    pub gi: gi::Cache,
+    lit_maps: gi::DisplayMaps,
+    sun: crate::lighting::Sun,
     pub shadow_overflow: bool,
     pub material_bakes: usize,
     graph_cache: std::collections::HashMap<crate::graph::Graph, Texture>,
@@ -69,6 +74,7 @@ pub struct Frame {
     pub tris: usize,
     pub proxies: usize,
 }
+static LIGHT_BOX: LazyLock<Mesh> = LazyLock::new(gi::box_mesh);
 static SPHERE: LazyLock<Mesh> = LazyLock::new(crate::lighting::sphere);
 #[derive(Clone, Copy, Default)]
 struct Material<'a> {
@@ -191,7 +197,9 @@ impl Frame {
         0
     }
     pub fn allocated_bytes(&self) -> usize {
-        self.shadows.bytes()
+        self.gi.bytes()
+            + self.lit_maps.bytes()
+            + self.shadows.bytes()
             + self.material_bytes()
             + 4 * (self.rgb.capacity() + self.depth.capacity() + self.ids.capacity())
     }
@@ -427,6 +435,8 @@ impl Frame {
                     };
                     mat.texture = None;
                 }
+            } else if std::ptr::eq(mesh, &*LIGHT_BOX) {
+                light = 256;
             } else if let Some(m) = mat.finish {
                 use crate::lighting::{illuminate, unit};
                 let pos = std::array::from_fn(|i| (world[0][i] + world[1][i] + world[2][i]) / 3.);
@@ -453,15 +463,16 @@ impl Frame {
                 } else {
                     n
                 };
-                mat.terms = illuminate(
-                    m,
-                    mat.lamps,
-                    mat.exposure,
-                    pos,
-                    n,
-                    v,
-                    self.shadows.visibility(pos, mat.id),
-                );
+                let mut sun = self.sun;
+                let visible = self.shadows.visibility(pos, mat.id);
+                sun.power = sun.power.map(|v| v * visible);
+                let oriented = if crate::lighting::dot(n, v) < 0. {
+                    n.map(|v| -v)
+                } else {
+                    n
+                };
+                sun.diffuse = self.gi.sample(pos, oriented);
+                mat.terms = illuminate(m, mat.lamps, mat.exposure, pos, n, v, sun);
             }
             let points: Tri = std::array::from_fn(|i| {
                 cam.vertex(world[i], [tri[i][3] * mat.uv[0], tri[i][4] * mat.uv[1]])
@@ -532,6 +543,8 @@ impl Frame {
         if let Some(gpu) = &mut self.gpu {
             gpu.begin(w, h, self.inv);
         }
+        self.sun = crate::lighting::Sun::at(scene.game.hour);
+        self.gi.update(scene, lib, origin, sel.is_some());
         if scene.game.bay {
             self.boulevard(&cam);
         } else {
@@ -582,9 +595,12 @@ impl Frame {
             .filter_map(|o| crate::lighting::Lamp::from(o, cam.origin))
             .take(16)
             .collect();
+        let maps = self.gi.maps();
+        let mut displayed = std::mem::take(&mut self.lit_maps);
+        displayed.set_source(maps.clone());
         let mut cache = std::mem::take(&mut self.graph_cache);
         // Keep the active working set. Clearing everything here forced every
-        // graph to bake again on every frame of a 129-material scene.
+        // active graph to bake again after crossing the cache threshold.
         if cache.len() > 128 {
             let active: std::collections::HashSet<_> = scene
                 .objects
@@ -639,6 +655,30 @@ impl Frame {
             } else {
                 [0x97b1cb, 0x7a9cbb, 0xb7c9d6][i % 3]
             };
+            if self.debug_pass == 0
+                && let Some(map) = maps
+                    .as_ref()
+                    .and_then(|v| v.get(&o.id))
+                    .filter(|m| m.applies(o))
+            {
+                let albedo = crate::lighting::rgb(o.surface.tint.unwrap_or(color));
+                let gain = 4. * scene.game.exposure.exp2() * o.surface.pbr.unwrap_or_default().ao;
+                self.draw(
+                    &cam,
+                    o.position,
+                    o.scale,
+                    o.rotation.to_radians(),
+                    &LIGHT_BOX,
+                    Material {
+                        texture: Some(displayed.get(o.id, &map.tex, albedo.map(|b| b * gain))),
+                        tilt: o.tilt,
+                        uv: [1.; 2],
+                        id: i as u32 + 1,
+                        ..Default::default()
+                    },
+                );
+                continue;
+            }
             self.draw(
                 &cam,
                 o.position,
@@ -651,7 +691,9 @@ impl Frame {
                         Some(Data::Image(t)) => Some(t),
                         _ => None,
                     }),
-                    finish: o.surface.pbr,
+                    finish: o.surface.pbr.or_else(|| {
+                        (self.gi.ready() || scene.game.hour.is_some()).then(Default::default)
+                    }),
                     lamps: &lamps,
                     exposure: scene.game.exposure,
                     terms: Default::default(),
@@ -663,6 +705,7 @@ impl Frame {
                 },
             );
         }
+        self.lit_maps = displayed;
         self.graph_cache = cache;
         if scene.game.bay {
             let preview = (scene.game.courier && drive.is_none())
@@ -1192,9 +1235,12 @@ impl Frame {
 #[test]
 fn material_working_set_survives_threshold() {
     use crate::graph::{Graph, Node};
-    let mut s = Scene::default();
+    let mut s = Scene {
+        version: 3,
+        ..Default::default()
+    };
     let template = s.objects[0].clone();
-    s.objects = (1..=129)
+    s.objects = (1..=128)
         .map(|id| {
             let mut o = template.clone();
             o.id = id;
@@ -1210,8 +1256,14 @@ fn material_working_set_survives_threshold() {
     let lib = Library::default();
     let draw =
         |f: &mut Frame, s: &Scene| f.scene((48, 32), s, &lib, ([0.; 3], 0., 1.), Some(0), None);
+    s.validate().unwrap();
+    let mut previous = s.clone();
+    previous.objects.truncate(1);
+    previous.objects[0].surface.graph = Some(Graph::preset(3));
+    previous.validate().unwrap();
+    draw(&mut f, &previous);
     draw(&mut f, &s);
-    assert_eq!(f.material_bakes, 129);
+    assert_eq!(f.material_bakes, 128);
     assert_eq!(f.material_bytes(), 129 * 128 * 128 * 4);
     let image = f.rgb.clone();
     draw(&mut f, &s);

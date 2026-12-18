@@ -199,6 +199,7 @@ pub fn demo(lib: &Library) -> Scene {
         }
     }
     Scene {
+        irradiance: None,
         version: 1,
         game: Default::default(),
         road: true,
@@ -279,4 +280,172 @@ pub fn lab() -> Scene {
         );
     }
     s
+}
+
+/// Three materials under a louvered skylight. Scale is in metres.
+pub fn gallery() -> Scene {
+    use openworld_engine::lighting::{Finish, Kind};
+    let mut scene = Scene {
+        version: 3,
+        ..Default::default()
+    };
+    scene.game.free_camera = true;
+    scene.game.spawn = [0., -10., 0.];
+    scene.game.lens = Some([0.19, 13.6]);
+    scene.game.hour = Some(10);
+    scene.game.live_gi = true;
+    scene.game.sun_shadows = true;
+    let template = scene.objects.remove(0);
+    scene.objects.clear();
+    let mut add = |name: &str, pos, scale, c, finish: Finish| {
+        let mut o = template.clone();
+        o.id = scene.objects.len() as u32 + 1;
+        o.name = name.into();
+        o.position = pos;
+        o.scale = scale;
+        o.surface.pbr = Some(finish);
+        o.surface.tint = Some(c);
+        scene.objects.push(o);
+    };
+    let stone = Finish {
+        roughness: 0.86,
+        ..Default::default()
+    };
+    let black = 0x202635;
+    let brass = Finish {
+        roughness: 0.28,
+        metallic: 0.82,
+        ..Default::default()
+    };
+    add(
+        "Porcelain",
+        [-3.1, 1.66, -9.6],
+        [2.12; 3],
+        0xfaf2db,
+        Finish {
+            sphere: true,
+            ..stone
+        },
+    );
+    add(
+        "Burnished copper",
+        [0., 2.23, -10.7],
+        [2.7; 3],
+        0xffae6c,
+        Finish {
+            sphere: true,
+            roughness: 0.22,
+            metallic: 0.9,
+            ..stone
+        },
+    );
+    add(
+        "Cobalt enamel",
+        [3.05, 1.45, -8.8],
+        [1.9; 3],
+        0x277496,
+        Finish {
+            sphere: true,
+            coat: true,
+            roughness: 0.18,
+            metallic: 0.4,
+            ..stone
+        },
+    );
+    for (x, z, h, w) in [
+        (-3.1, -9.6, 0.6, 2.4),
+        (0., -10.7, 0.88, 3.05),
+        (3.05, -8.8, 0.5, 2.25),
+    ] {
+        add("Basalt plinth", [x, h * 0.5, z], [w, h, w], black, stone);
+        add(
+            "Brass inlay",
+            [x, h - 0.085, z],
+            [w + 0.012, 0.035, w + 0.012],
+            0xefad62,
+            brass,
+        );
+    }
+    add(
+        "Pale limestone",
+        [0., -0.12, -9.],
+        [14., 0.24, 14.],
+        0xd4cab8,
+        stone,
+    );
+    add(
+        "Ochre wall",
+        [-6.2, 3.5, -9.],
+        [0.2, 7., 12.],
+        0xca4a28,
+        stone,
+    );
+    add(
+        "Blue wall",
+        [6.2, 3.5, -9.],
+        [0.2, 7., 12.],
+        0x277296,
+        stone,
+    );
+    add(
+        "Back wall",
+        [0., 3.5, -14.5],
+        [12.4, 7., 0.3],
+        0xc8bcac,
+        stone,
+    );
+    for x in [-5.7f64, 5.7] {
+        for i in 0..7 {
+            add(
+                "Wall fin",
+                [x * 0.72 + x.signum() * i as f64 * 0.31, 3.5, -14.14],
+                [0.14, 7., 0.42],
+                black,
+                stone,
+            );
+        }
+    }
+    add(
+        "Sunken panel",
+        [0., 3.2, -14.1],
+        [6.5, 6.4, 0.5],
+        0x253642,
+        stone,
+    );
+    let glow = Finish {
+        emission: 4.,
+        ..stone
+    };
+    for x in [-3.32, 3.32] {
+        add(
+            "Edge light",
+            [x, 3.1, -13.95],
+            [0.055, 6.2, 0.1],
+            0xffc789,
+            glow,
+        );
+    }
+    for i in 0..11 {
+        add(
+            "Skylight beam",
+            [-6. + 1.2 * i as f64, 6.5, -9.],
+            [0.38, 0.36, 11.],
+            black,
+            stone,
+        );
+    }
+    add(
+        "Softbox",
+        [0., 5.8, -7.2],
+        [2., 0.08, 2.],
+        0xfff7dc,
+        Finish {
+            light: Kind::Area,
+            power: 75.,
+            kelvin: 4100,
+            emission: 4.,
+            ..stone
+        },
+    );
+    scene
 }

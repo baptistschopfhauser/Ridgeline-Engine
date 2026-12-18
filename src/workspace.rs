@@ -209,6 +209,14 @@ impl Studio {
             ("Camera cinematic acceleration", Smooth),
             #[cfg(windows)]
             ("Reload D3D11 tile shader", ReloadTiles),
+            ("Light gallery   GI showcase", Gallery),
+            ("Lighting panel", Dock(4)),
+            ("GI live   Update probes", LiveGi),
+            ("GI bake   Store probes", BakeGi),
+            ("GI off   Remove probes", GiOff),
+            ("Path trace   Save PNG", PathCapture),
+            ("Hour default   Reset sun", Hour(None)),
+            ("Kelvin off   Use lamp tint", Kelvin(0)),
             ("Sun shadows   Toggle cascades", SunShadows),
             ("View lit", Diagnostic(0)),
             ("View unlit", Diagnostic(1)),
@@ -265,6 +273,20 @@ impl Studio {
         .filter(|(label, _)| label.to_lowercase().contains(&needle))
         .map(|(label, a)| (label.to_string(), a))
         .collect();
+        if let Some(h) = needle
+            .strip_prefix("hour ")
+            .and_then(|s| s.parse::<u8>().ok())
+            .filter(|h| *h < 24)
+        {
+            entries.insert(0, (format!("Set hour   {h:02}:00"), Hour(Some(h))));
+        }
+        if let Some(k) = needle
+            .strip_prefix("kelvin ")
+            .and_then(|s| s.parse::<u16>().ok())
+            .filter(|k| (1000..=20000).contains(k))
+        {
+            entries.insert(0, (format!("Lamp temperature   {k} K"), Kelvin(k)));
+        }
         if let Some(keys) = needle.strip_prefix("bind ")
             && let Ok(keys) = <[u8; 4]>::try_from(keys.to_ascii_uppercase().as_bytes())
         {

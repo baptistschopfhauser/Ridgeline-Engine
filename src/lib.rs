@@ -112,6 +112,8 @@ pub struct Object {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Scene {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub irradiance: Option<render::gi::Volume>,
     #[serde(default)]
     pub game: Game,
     #[serde(default)]
@@ -123,6 +125,7 @@ pub struct Scene {
 impl Default for Scene {
     fn default() -> Self {
         Self {
+            irradiance: None,
             version: 1,
             game: Default::default(),
             road: false,
@@ -197,6 +200,16 @@ impl Scene {
     }
     pub fn validate(&self) -> io::Result<()> {
         let mut ids = std::collections::HashSet::new();
+        if self.game.lens.is_some_and(|[p, d]| {
+            self.version < 3 || !(-1.54..=1.54).contains(&p) || !(0.1..=10000.).contains(&d)
+        }) || self.game.hour.is_some_and(|h| h >= 24)
+            || self.irradiance.as_ref().is_some_and(|v| !v.valid())
+            || (self.game.live_gi && self.irradiance.is_some())
+            || (self.version < 3
+                && (self.irradiance.is_some() || self.game.live_gi || self.game.hour.is_some()))
+        {
+            return Err(io::Error::other("Invalid scene lighting or schema"));
+        }
         let mut graphs = std::collections::HashSet::new();
         for graph in self.objects.iter().filter_map(|o| o.surface.graph.as_ref()) {
             if self.version < 3 || (graphs.insert(graph) && graphs.len() > 128) {
@@ -589,6 +602,7 @@ mod tests {
     #[test]
     fn braking_and_low_grip_change_vehicle_speed() {
         let scene = Scene {
+            irradiance: None,
             version: 1,
             game: Default::default(),
             road: false,

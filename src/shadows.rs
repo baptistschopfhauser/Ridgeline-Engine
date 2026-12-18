@@ -5,12 +5,13 @@ const N: usize = 256;
 const SCALE: [f32; 2] = [8., 2.];
 #[derive(Default)]
 pub(super) struct Maps {
+    dir: [f32; 3],
     depth: Vec<(f32, u32)>,
 }
-fn project([x, y, z]: [f32; 3], k: f32) -> [f32; 3] {
+fn project([x, y, z]: [f32; 3], k: f32, dir: [f32; 3]) -> [f32; 3] {
     [
-        (x + y * (0.46 / 0.82)) * k + 128.,
-        (z - y * (0.33 / 0.82)) * k + 128.,
+        (x - y * (dir[0] / dir[1])) * k + 128.,
+        (z - y * (dir[2] / dir[1])) * k + 128.,
         y,
     ]
 }
@@ -25,6 +26,7 @@ impl Maps {
         origin: [f64; 3],
         editor: bool,
     ) -> bool {
+        self.dir = crate::lighting::Sun::at(scene.game.hour).dir;
         self.depth.clear();
         if !scene.game.sun_shadows {
             return true;
@@ -64,7 +66,7 @@ impl Maps {
                     ]
                 });
                 for (level, k) in SCALE.iter().enumerate() {
-                    let [p, q, r] = world.map(|v| project(v, *k));
+                    let [p, q, r] = world.map(|v| project(v, *k, self.dir));
                     let bounds = |j: usize| {
                         (p[j].min(q[j]).min(r[j]) as usize)
                             ..(p[j].max(q[j]).max(r[j]).ceil() as usize).min(N)
@@ -107,7 +109,7 @@ impl Maps {
         true
     }
     fn sample(&self, pos: [f32; 3], id: u32, level: usize) -> (f32, f32) {
-        let [x, y, z] = project(pos, SCALE[level]);
+        let [x, y, z] = project(pos, SCALE[level], self.dir);
         let edge = x.min(y).min(256. - x).min(256. - y);
         if edge < 1. {
             return (1., 0.);

@@ -15,6 +15,7 @@ mod input;
 mod inspect;
 mod launch;
 mod levels;
+mod light_jobs;
 mod nodes;
 mod package;
 mod performance;
@@ -230,6 +231,13 @@ enum Action {
     #[cfg(windows)]
     ReloadTiles,
     SunShadows,
+    Gallery,
+    BakeGi,
+    LiveGi,
+    GiOff,
+    PathCapture,
+    Hour(Option<u8>),
+    Kelvin(u16),
     VertexSnap,
     MeshSnap,
     Diagnostic(u8),
@@ -392,6 +400,7 @@ struct Studio {
     material: bool,
     game_tab: bool,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    light_job: Option<light_jobs::Job>,
     loading: Option<std::thread::JoinHandle<Library>>,
 }
 impl Studio {
@@ -445,6 +454,7 @@ impl Studio {
             material: false,
             game_tab: false,
             cancel: Default::default(),
+            light_job: None,
             loading: None,
             scene,
             board: Default::default(),
@@ -466,6 +476,13 @@ impl Studio {
             acc: 0.,
             scroll: 0,
         };
+        if let Some([pitch, distance]) = app.scene.game.lens {
+            let [x, z, yaw] = app.scene.game.spawn;
+            app.center = [x, 2., z];
+            app.angle = yaw.to_radians();
+            app.fly.pitch = pitch;
+            app.zoom = 640. / distance;
+        }
         if !cfg!(test) {
             if (std::env::args_os().any(|a| a == "--gpu")
                 || (cfg!(windows)
@@ -525,6 +542,7 @@ impl Studio {
         }
     }
     fn poll(&mut self) {
+        self.poll_lighting();
         if !cfg!(test)
             && !self.standalone
             && self.runtime.is_none()
@@ -1078,6 +1096,31 @@ impl Studio {
                 self.catalog.resolve(&self.lib, &self.scene);
                 return;
             }
+            Gallery => {
+                self.replace_scene(
+                    levels::gallery(),
+                    "Light gallery   /   Live GI   /   Undo to return".into(),
+                );
+                self.center = [0., 2.15, -10.];
+                self.angle = 0.;
+                self.fly.pitch = 0.19;
+                self.frame.perspective = true;
+                self.frame.diagnostic = 0;
+                self.frame.collision_view = false;
+                self.material = true;
+                self.game_tab = false;
+                self.lighting_page = true;
+                self.sel = 1;
+                self.catalog.resolve(&self.lib, &self.scene);
+                self.act(Dock(4));
+                let height = (self.layout.window.1 - self.layout.size().1 - 94).max(240);
+                self.zoom = height as f64 * 1.25 / 13.6;
+                return;
+            }
+            BakeGi | PathCapture => {
+                self.start_lighting(matches!(a, PathCapture));
+                return;
+            }
             Lab => {
                 self.replace_scene(levels::lab(), "Material Lab   /   Undo to return".into());
                 self.center = [0., 1.4, -16.];
@@ -1127,6 +1170,7 @@ impl Studio {
             Blank => {
                 self.replace_scene(
                     Scene {
+                        irradiance: None,
                         version: 1,
                         game: openworld_engine::runtime::Game {
                             free_camera: true,
@@ -1277,7 +1321,12 @@ impl Studio {
                     self.sel = self.sel.min(self.scene.objects.len().saturating_sub(1));
                     self.dirty = true;
                     self.levels.pending = true;
-                    self.status = "Edited".into()
+                    self.status = if self.scene.irradiance.is_some() {
+                        "Static GI   /   Bake again after lighting or geometry edits"
+                    } else {
+                        "Edited"
+                    }
+                    .into()
                 }
                 return;
             }
@@ -1460,6 +1509,23 @@ impl Studio {
                         ShowAll => o.surface.hidden = false,
                         _ => (),
                     }
+                }
+            }
+            GiOff | LiveGi => {
+                if matches!(a, LiveGi) {
+                    self.scene.version = 3;
+                }
+                self.scene.game.live_gi = matches!(a, LiveGi);
+                self.scene.irradiance = None;
+            }
+            Hour(h) => {
+                self.scene.version = 3;
+                self.scene.game.hour = h;
+            }
+            Kelvin(k) => {
+                if let Some(o) = self.scene.objects.get_mut(self.sel) {
+                    self.scene.version = 3;
+                    o.surface.pbr.get_or_insert_default().kelvin = k;
                 }
             }
             SunShadows => {
@@ -1909,7 +1975,12 @@ impl Studio {
             self.marked.remove(&old.objects[before_sel].id);
         }
         self.history.push(old);
-        self.status = "Edited".into()
+        self.status = if self.scene.irradiance.is_some() {
+            "Static GI   /   Bake again after lighting or geometry edits"
+        } else {
+            "Edited"
+        }
+        .into()
     }
     fn frame_period(&self) -> std::time::Duration {
         let live = self.stats
