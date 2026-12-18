@@ -2,6 +2,21 @@
 
 [Zurück zur Übersicht](../README.md)
 
+## Horizon in Ridgeline 0.16
+
+Entpacke das Editor-Paket in einen eigenen, beschreibbaren Ordner und starte **Ridgeline.exe**. Es enthält ein separates Projekt mit der Lichtgalerie. Du kannst direkt **F5** drücken und mit **Esc** zum Bearbeiten zurückkehren. Die vorhandenen Projekte liegen weiterhin in ihren bisherigen Ordnern.
+
+![Der neue Editor mit Objektsuche](editor.png)
+
+- **Q, W, E und R** stehen standardmäßig für Verschieben, Skalieren, Drehen und Zurücksetzen. Die Werkzeugleiste zeigt die tatsächlich belegten Tasten an.
+- Im **Outliner** kannst du nach Namen oder mit `#42` nach einer Objekt-ID suchen. Enter wählt den ersten Treffer. Esc im Suchfeld oder das kleine x entfernt den Filter. Unten im Content-Bereich suchst du unabhängig davon nach Assets.
+- **Strg+P** öffnet die Befehlssuche. Über **Lighting panel** erreichst du die Beleuchtung auch bei schmalen Fenstern. **Live** aktualisiert das indirekte Licht im Hintergrund. Nach **Bake** wartest du auf die Bestätigung und speicherst mit Strg+S. **Path PNG** rendert ein Einzelbild im Projektordner unter `project-data/renders`.
+- **Planet** oder das Globussymbol öffnet den Flugmodus. Die Tasten **1 bis 4** setzen dich auf 2 m, 10 km, 400 km oder 12.000 km Höhe. Mit WASD bewegst du dich, mit Umschalt fliegst du schneller. Halte die rechte Maustaste und bewege die Maus oder nutze die Pfeiltasten zum Umschauen. Q und E oder das Mausrad ändern die Höhe. R bringt dich zum Startpunkt, Esc zurück zur Szene.
+
+![Flug über dem Planeten](planet.png)
+
+Der Radius beträgt 6.371 km. Die Kontinente sind prozedural erzeugt. Echte Erdgeografie, begehbare Höhenmodelle und ein Sonnensystem stehen noch aus.
+
 ## OpenWorld Studio 0.8 compatibility
 
 ### Bildrate

@@ -209,6 +209,7 @@ impl Studio {
             ("Camera cinematic acceleration", Smooth),
             #[cfg(windows)]
             ("Reload D3D11 tile shader", ReloadTiles),
+            ("Planet   Earth scale flight", Planet),
             ("Light gallery   GI showcase", Gallery),
             ("Lighting panel", Dock(4)),
             ("GI live   Update probes", LiveGi),

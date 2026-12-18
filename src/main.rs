@@ -19,6 +19,7 @@ mod light_jobs;
 mod nodes;
 mod package;
 mod performance;
+mod planet;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod platform;
@@ -26,6 +27,7 @@ mod recovery;
 mod selection;
 #[cfg(test)]
 mod soak;
+mod symbols;
 mod ui;
 mod viewport;
 mod widget;
@@ -83,6 +85,12 @@ fn main() {
 }
 impl Studio {
     fn click(&mut self, x: i32, y: i32) {
+        if let Some(p) = &mut self.planet {
+            if let Some(k) = p.hit(x, y) {
+                self.view_key(k, false);
+            }
+            return;
+        }
         if self.fly.anchor.is_some() {
             return;
         }
@@ -136,6 +144,10 @@ impl Studio {
         }
     }
     fn wheel(&mut self, x: i32, up: bool) {
+        if let Some(p) = &mut self.planet {
+            p.zoom(if up { -0.24 } else { 0.24 });
+            return;
+        }
         if self.board.open {
             self.board.zoom(up);
             return;
@@ -232,6 +244,8 @@ enum Action {
     ReloadTiles,
     SunShadows,
     Gallery,
+    Planet,
+    ClearObjects,
     BakeGi,
     LiveGi,
     GiOff,
@@ -341,6 +355,7 @@ struct Studio {
     field: Option<Field>,
     text: String,
     query: String,
+    object_filter: String,
     notice: Option<Instant>,
     pointer: (i32, i32),
     widget: widget::Widget,
@@ -400,6 +415,7 @@ struct Studio {
     material: bool,
     game_tab: bool,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    planet: Option<planet::Explorer>,
     light_job: Option<light_jobs::Job>,
     loading: Option<std::thread::JoinHandle<Library>>,
 }
@@ -414,6 +430,7 @@ impl Studio {
             field: None,
             text: String::new(),
             query: String::new(),
+            object_filter: String::new(),
             notice: None,
             pointer: (-1, -1),
             widget: Default::default(),
@@ -454,6 +471,7 @@ impl Studio {
             material: false,
             game_tab: false,
             cancel: Default::default(),
+            planet: None,
             light_job: None,
             loading: None,
             scene,
@@ -617,6 +635,9 @@ impl Studio {
         }
     }
     fn act(&mut self, a: Action) {
+        if self.planet.is_some() {
+            return;
+        }
         self.apply(a);
         self.log_status();
         if matches!(
@@ -641,6 +662,12 @@ impl Studio {
     fn apply(&mut self, a: Action) {
         self.region = None;
         use Action::*;
+        if matches!(
+            a,
+            Demo | District | Gallery | Bay | Lab | Load(_) | SceneTab(_) | Blank
+        ) {
+            self.object_filter.clear();
+        }
         if self.board.open && !matches!(a, Board | Undo | Redo | Wire(..) | GraphExport) {
             return;
         }
@@ -792,6 +819,16 @@ impl Studio {
             return;
         }
         match a {
+            Planet => {
+                self.planet = Some(planet::Explorer::default());
+                self.field = None;
+                self.fly.anchor = None;
+                self.fly.path = None;
+                self.drag = None;
+                self.buttons.clear();
+                self.last = Instant::now();
+                return;
+            }
             SceneTab(second) => {
                 self.switch_scene(second);
                 return;
@@ -828,6 +865,12 @@ impl Studio {
                 }
                 return;
             }
+            ClearObjects => {
+                self.field = None;
+                self.object_filter.clear();
+                self.scroll = 0;
+                return;
+            }
             Field(f) => {
                 self.command_row = 0;
                 self.field = Some(f);
@@ -840,6 +883,9 @@ impl Studio {
                         .and_then(|o| o.surface.graph.as_ref())
                 {
                     self.text = g.wiring();
+                }
+                if f == input::Field::Objects {
+                    self.text.clone_from(&self.object_filter);
                 }
                 if f == input::Field::Find {
                     self.query.clear();
@@ -1983,11 +2029,15 @@ impl Studio {
         .into()
     }
     fn frame_period(&self) -> std::time::Duration {
-        let live = self.stats
-            || self.repaint
-            || self.fly.anchor.is_some()
-            || self.drag.is_some()
-            || self.runtime.as_ref().is_some_and(|rt| !rt.paused);
+        let live = if let Some(p) = &self.planet {
+            p.active()
+        } else {
+            self.stats
+                || self.repaint
+                || self.fly.anchor.is_some()
+                || self.drag.is_some()
+                || self.runtime.as_ref().is_some_and(|rt| !rt.paused)
+        };
         if !live {
             std::time::Duration::from_millis(32)
         } else if self.limit == 0 {
@@ -2000,6 +2050,10 @@ impl Studio {
         let dt = self.last.elapsed().as_secs_f64().min(0.1);
         self.last = Instant::now();
         if self.board.open {
+            return;
+        }
+        if let Some(p) = &mut self.planet {
+            p.tick(dt, key);
             return;
         }
         let x = key(b'D') - key(b'A');
@@ -2351,4 +2405,36 @@ fn cancel_does_not_replace_assets() {
     }
     assert_eq!(app.lib.bytes, 42);
     assert_eq!(std::sync::Arc::strong_count(&app.cancel), 1);
+}
+
+#[test]
+fn outliner_search_preserves_indices_and_history() {
+    let mut a = Studio::new(Scene::default());
+    a.act(Action::Demo);
+    let unchanged = (a.scene.clone(), a.history.len(), a.dirty);
+    let i = a.scene.objects.len() - 1;
+    let query = format!("#{}", a.scene.objects[i].id);
+    a.act(Action::Field(Field::Objects));
+    for c in query.chars() {
+        a.type_char(c)
+    }
+    assert_eq!(a.object_matches(), Some(vec![i]));
+    a.type_char('\r');
+    assert_eq!(a.sel, i);
+    a.act(Action::ClearObjects);
+    assert!(a.object_matches().is_none());
+    a.act(Action::Field(Field::Objects));
+    for c in "pInE".chars() {
+        a.type_char(c)
+    }
+    let matches = a.object_matches().unwrap();
+    assert!(matches.len() > 1);
+    assert!(
+        matches
+            .iter()
+            .all(|&i| a.scene.objects[i].name.to_lowercase().contains("pine"))
+    );
+    a.type_char('\u{1b}');
+    assert!(a.field.is_none() && a.object_matches().is_none());
+    assert_eq!(unchanged, (a.scene, a.history.len(), a.dirty));
 }

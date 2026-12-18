@@ -1,5 +1,19 @@
 # Ridgeline Engine
 
+Ridgeline is a native Rust 3D editor and game engine. Build a scene, fly through it and press **F5** to play. The Windows build uses a CPU renderer with an experimental D3D11 path. Native Linux validation remains open.
+
+## Horizon | Editor, planet flight and light gallery
+
+![Ridgeline editor with object search and transform tools](docs/editor.png)
+
+Extract **Ridgeline-Editor-0.16-Horizon.zip** into a writable folder and run **Ridgeline.exe**. This package opens the baked gallery in its own project. Use **Ctrl+P** to search commands or click the globe on the toolbar.
+
+- [Planet flight](PLANET.md) explores an Earth-sized procedural sphere from two metres above the ocean to orbit. Press **1** through **4** to switch altitude, **Esc** to return.
+- [Light gallery](LIGHTING.md) covers live diffuse probes, baked lighting, time of day and CPU path-traced stills.
+- [Development plan](DEVELOPMENT_PLAN.md) and [feature roadmap](FEATURE_ROADMAP.md) track verified work and open milestones.
+
+![Planet flight](docs/planet.png)
+
 [Editor tools and controls](TOOLS.md) covers transform hierarchies, material cache profiling, camera paths, remapping, the second viewport, material effects and source recovery.
 
 ## Neon Courier | Third-person showcase
@@ -11,8 +25,6 @@ Save the current scene, open Ctrl+P, choose **Neon Courier** and press F5. Walk 
 **[Renderer update](RENDERER.md)** | Ctrl+P > Sun shadows to toggle directional shadows.
 
 **[Follow-up controls, tests and compatibility](FOLLOWUP.md)**
-
-A native 3D game engine and scene editor written in Rust. Build a scene, fly through it, and press **F5** to play it without leaving the editor.
 
 **[0.16.0 Windows follow-up](RELEASE.md)** | Windows CPU and experimental Direct3D 11 | Linux CPU validation pending
 
@@ -46,7 +58,7 @@ Explore the street grid or chase the highlighted gate. Take the first right afte
 
 ## Quick start
 
-For the Windows package, extract the ZIP to a writable folder and launch `Ridgeline-0.16.0.exe`. New projects start on CPU. Existing projects keep their renderer preference. Use `--cpu` to override it. See [save recovery and release scope](RELEASE.md).
+For the Horizon Windows package, extract the ZIP to a writable folder and launch `Ridgeline.exe`. New projects start on CPU. Existing projects keep their renderer preference. Use `--cpu` to override it. See [save recovery and release scope](RELEASE.md).
 
 ### Try Material Lab
 

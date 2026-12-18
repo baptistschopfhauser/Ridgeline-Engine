@@ -16,6 +16,7 @@ pub mod bay;
 mod collision;
 pub mod courier;
 mod glb;
+pub mod globe;
 pub mod graph;
 mod hierarchy;
 mod jpeg;

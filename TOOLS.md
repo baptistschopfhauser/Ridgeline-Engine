@@ -2,6 +2,14 @@
 
 Back up existing projects before saving. Older builds may discard new scene fields. Use Ctrl+P to run the commands below.
 
+## Horizon workspace
+
+The top toolbar groups play, editing, scene tabs, planet flight and renderer controls. In smaller windows, use the globe and chart icons for Planet and Stats. **Ctrl+P** is available at all editor widths. See [planet controls](PLANET.md) and [lighting controls](LIGHTING.md).
+
+Use **Filter objects** in the Outliner to search by name or enter an exact ID such as `#42`. The count shows visible matches. Press Enter to select the first result. Press Esc while editing or click the x button to clear the filter. The asset search in Content stays independent. Indented rows are children. Layer numbers appear for objects outside the default layer.
+
+The viewport shows the current shortcut for each transform tool. The defaults are Q for Move, W for Scale, E for Rotate and R for Reset. The colored strip in the inspector marks the active group. The footer displays the latest status without covering the camera controls.
+
 ## Selection and placement
 
 Ctrl+click toggles a visible, unlocked object. Ctrl+drag selects a rectangle and Ctrl+Shift+drag draws a lasso. Grab a selected object in Move to move the selection together. Alt+drag duplicates the active object in one undo step.

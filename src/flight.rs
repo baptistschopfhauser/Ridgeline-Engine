@@ -57,6 +57,10 @@ impl Studio {
         }
     }
     pub(super) fn right_press(&mut self, x: i32, y: i32) {
+        if self.planet.is_some() {
+            self.fly.anchor = Some((x, y));
+            return;
+        }
         if self.board.open {
             return;
         }
@@ -102,6 +106,10 @@ impl Studio {
             return;
         }
         self.fly.anchor = Some((x, y));
+        if let Some(p) = &mut self.planet {
+            p.look((x - a) as f64 * 0.004, (y - b) as f64 * 0.004);
+            return;
+        }
         if let Some(rt) = &mut self.runtime {
             if !rt.paused
                 && let Some(r) = rt.street_mut()
@@ -136,6 +144,9 @@ impl Studio {
         self.repaint = true;
     }
     pub(super) fn wrap_pointer(&mut self) -> Option<(i32, i32)> {
+        if self.planet.is_some() {
+            return None;
+        }
         let (x, y) = self.fly.anchor?;
         let (w, h) = self.perf.output;
         let mid = (self.left + w as i32 / 2, self.top + h as i32 / 2);
@@ -205,6 +216,19 @@ impl Studio {
         .into();
     }
     pub(super) fn view_key(&mut self, k: u32, ctrl: bool) -> bool {
+        if let Some(p) = &mut self.planet {
+            if k == 27 {
+                self.planet = None;
+                self.fly.anchor = None;
+                self.last = std::time::Instant::now();
+                self.repaint = true
+            } else if matches!(k, 82 | 114) {
+                p.reset();
+            } else if (49..=52).contains(&k) {
+                p.preset(k - 49)
+            }
+            return true;
+        }
         if self.fly.path.is_some() && (k == 27 || (49..=51).contains(&k)) {
             self.fly.path = None;
             if k == 27 {

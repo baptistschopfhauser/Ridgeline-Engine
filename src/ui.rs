@@ -1,11 +1,16 @@
 use super::*;
 use Action::*;
-const BASE: u32 = 0x0c0d10;
-const PANEL: u32 = 0x1b1d22;
-const TILE: u32 = 0x2a2d34;
-const TEXT: u32 = 0xf2f2f4;
-const DIM: u32 = 0xabb0bd;
-const ACCENT: u32 = 0xffbf57;
+use symbols::Icon;
+const BASE: u32 = 0x0b1019;
+const PANEL: u32 = 0x151d2a;
+const TILE: u32 = 0x243144;
+const LINE: u32 = 0x303f54;
+const TEXT: u32 = 0xe6edf8;
+const DIM: u32 = 0xa3b3cb;
+const ACCENT: u32 = 0x67e6cb;
+const ON: u32 = 0x173f43;
+const HOVER: u32 = 0x33465f;
+const WELL: u32 = 0x0e1521;
 fn short(t: &str, n: usize) -> String {
     if t.chars().count() > n {
         format!(
@@ -17,11 +22,26 @@ fn short(t: &str, n: usize) -> String {
     }
 }
 impl Canvas {
-    fn text(&self, x: i32, y: i32, color: u32, t: &str) {
+    fn fit(&self, t: &str, width: i32) -> String {
+        if self.measure(t) <= width {
+            return t.into();
+        }
+        let mut s = String::new();
+        let limit = width - self.measure("...");
+        for c in t.chars() {
+            s.push(c);
+            if self.measure(&s) > limit {
+                s.pop();
+                break;
+            }
+        }
+        s + "..."
+    }
+    pub(super) fn text(&self, x: i32, y: i32, color: u32, t: &str) {
         self.ink(color);
         self.label(x, y, t)
     }
-    fn block(&self, x: i32, y: i32, w: i32, h: i32, c: u32) {
+    pub(super) fn block(&self, x: i32, y: i32, w: i32, h: i32, c: u32) {
         if w > 0 && h > 0 {
             self.fill(rect(x, y, w, h), c)
         }
@@ -38,10 +58,14 @@ impl Studio {
             self.since = Instant::now();
             self.count = 0
         }
-        if self.runtime.is_none() {
+        if self.runtime.is_none() && (self.planet.is_none() || w < 500 || h < 280) {
             g.block(0, 0, w, h, BASE);
         }
         if w < 32 || h < 32 {
+            return;
+        }
+        if let Some(planet) = &mut self.planet {
+            planet.draw(&g, w, h, self.pointer);
             return;
         }
         if self.board.open {
@@ -508,6 +532,8 @@ impl Studio {
             );
             return;
         }
+        let matches = self.object_matches();
+        let count = matches.as_ref().map_or(self.scene.objects.len(), Vec::len);
         let other = self.other_dirty();
         let mut button = |x: i32, y: i32, width: i32, t: &str, a: Action, active: bool| {
             let b = rect(x, y, width, 27);
@@ -516,18 +542,44 @@ impl Studio {
             let row = matches!(a, Select(_));
             let tab = matches!(
                 a,
-                MaterialTab(_) | GameTab | Filter(_) | ToggleBrowser | Levels
+                MaterialTab(_)
+                    | GameTab
+                    | Filter(_)
+                    | ToggleBrowser
+                    | Levels
+                    | Dock(_)
+                    | SceneTab(_)
             );
             let field = matches!(a, Field(_));
+            let flat = row
+                || tab
+                || matches!(
+                    a,
+                    Stats
+                        | Undo
+                        | Redo
+                        | ResetTool
+                        | Build
+                        | Save
+                        | Add
+                        | RendererSwitch
+                        | Choose(_)
+                );
             let bg = if matches!(a, Play) {
-                if play { 0xff8a82 } else { 0x75dfaa }
+                if play {
+                    0xff9184
+                } else if hover {
+                    0x9dffe5
+                } else {
+                    ACCENT
+                }
             } else if hover {
-                0x404550
+                HOVER
             } else if active {
-                0x443626
+                ON
             } else if field {
-                0x111318
-            } else if row || tab || matches!(a, Undo | Redo | Stats | ResetTool) {
+                WELL
+            } else if flat {
                 PANEL
             } else {
                 TILE
@@ -537,162 +589,273 @@ impl Studio {
             } else if active {
                 ACCENT
             } else if matches!(a, Delete) {
-                0xff9892
-            } else if tab && !hover {
+                0xff918d
+            } else if matches!(a, Planet) {
+                0xafcaff
+            } else if flat && !hover && !row {
                 DIM
             } else {
                 TEXT
             };
-            g.soft(x, y, width, 27, bg);
-            if active && tab {
-                g.block(x + 5, y + 25, width - 10, 2, ACCENT)
+            if bg != PANEL {
+                g.soft(x, y, width, 27, bg);
             }
-            if active && row {
-                g.block(x, y + 5, 3, 17, ACCENT)
+            if active && tab {
+                g.block(x + 7, y + 25, width - 14, 2, ACCENT)
+            }
+            if field {
+                g.block(
+                    x + 4,
+                    y + 26,
+                    width - 8,
+                    1,
+                    if active { ACCENT } else { LINE },
+                );
             }
             if let Choose(tool) = a {
                 let key = (self.layout.keys[tool as usize] as char).to_string();
-                g.soft(x + 5, y + 4, 20, 19, if active { ACCENT } else { 0x393d46 });
-                g.text(x + 10, y + 5, if active { BASE } else { TEXT }, &key);
-                g.text(x + 32, y + 5, ink, &t[4..]);
-            } else if row {
-                let hue = match t.as_bytes().first() {
-                    Some(b'M') => 0x85baff,
-                    Some(b'+') => ACCENT,
-                    _ => 0xa2aabc,
+                let glyph = match tool {
+                    Tool::Move => Icon::Move,
+                    Tool::Rotate => Icon::Rotate,
+                    Tool::Scale => Icon::Scale,
                 };
-                g.cube(x + 10, y + 7, hue);
-                g.text(x + 32, y + 5, ink, &t[5..]);
+                g.icon(x + 6, y + 5, glyph, ink, bg);
+                g.text(x + 26, y + 5, ink, t);
+                g.soft(
+                    x + width - 24,
+                    y + 4,
+                    19,
+                    19,
+                    if active { ACCENT } else { TILE },
+                );
+                g.text(
+                    x + width - 15 - g.measure(&key) / 2,
+                    y + 5,
+                    if active { BASE } else { DIM },
+                    &key,
+                );
+            } else if let Select(i) = a {
+                let o = &self.scene.objects[i];
+                let (glyph, hue) = match t {
+                    "H" => (Icon::Hidden, DIM),
+                    "L" => (Icon::Lock, 0xf6be79),
+                    "*" => (Icon::Star, ACCENT),
+                    "M" => (Icon::Cube, 0x88beff),
+                    "+" => (Icon::Diamond, 0xffcb76),
+                    "~" => (Icon::Hover, 0xb4a1f9),
+                    "@" => (Icon::Spin, 0xae9aff),
+                    _ => (Icon::Cube, 0x91a3bc),
+                };
+                if active {
+                    g.block(x, y + 5, 3, 17, ACCENT)
+                }
+                let pad = if o.parent.is_some() { 20 } else { 8 };
+                if o.parent.is_some() {
+                    g.block(x + 9, y, 1, 14, LINE);
+                    g.block(x + 9, y + 13, 7, 1, LINE)
+                }
+                g.icon(x + pad, y + 5, glyph, hue, bg);
+                let name = g.fit(
+                    &o.name,
+                    width - pad - if o.surface.layer == 0 { 29 } else { 50 },
+                );
+                g.text(
+                    x + pad + 23,
+                    y + 5,
+                    if o.surface.hidden { DIM } else { ink },
+                    &name,
+                );
+                if o.surface.layer != 0 {
+                    g.text(
+                        x + width - 20,
+                        y + 5,
+                        if active { ACCENT } else { 0x8294ae },
+                        &(u16::from(o.surface.layer) + 1).to_string(),
+                    );
+                }
             } else {
-                let pad = if field {
-                    9
-                } else {
-                    ((width - t.chars().count() as i32 * 7) / 2).max(5)
+                let glyph = match a {
+                    Play if !play => Some(Icon::Play),
+                    Save => Some(Icon::Save),
+                    Add => Some(Icon::Plus),
+                    Build => Some(Icon::Build),
+                    Undo => Some(Icon::Undo),
+                    Redo => Some(Icon::Redo),
+                    Stats => Some(Icon::Stats),
+                    ToggleBrowser => Some(Icon::Folder),
+                    Planet => Some(Icon::Planet),
+                    Field(input::Field::Find | input::Field::Objects | input::Field::Command) => {
+                        Some(Icon::Search)
+                    }
+                    Dock(4) => Some(Icon::Light),
+                    _ => None,
                 };
-                g.text(x + pad, y + 5, ink, t);
+                let space = if glyph.is_some() && !t.is_empty() {
+                    21
+                } else if glyph.is_some() {
+                    16
+                } else {
+                    0
+                };
+                let label = g.fit(t, width - space - if field { 12 } else { 6 });
+                let pad = if field {
+                    8
+                } else {
+                    ((width - g.measure(&label) - space) / 2).max(3)
+                };
+                if let Some(icon) = glyph {
+                    g.icon(x + pad, y + 5, icon, ink, bg);
+                }
+                if !label.is_empty() {
+                    g.text(x + pad + space, y + 5, ink, &label)
+                }
             }
             self.buttons.push((b, a))
         };
-        g.block(0, 0, w, 51, PANEL);
-        g.cube(16, 18, ACCENT);
-        g.text(41, 17, TEXT, "RIDGELINE");
-        g.text(124, 17, DIM, "0.16");
-        g.block(176, 12, 1, 27, 0x353942);
-        g.block(0, 49, w, 2, BASE);
-        if !play && w >= 1200 {
-            let (a, b) = if self.second {
-                (other, self.dirty)
-            } else {
-                (self.dirty, other)
-            };
-            button(
-                832,
-                12,
-                69,
-                if a { "A  *" } else { "Scene A" },
-                SceneTab(false),
-                !self.second,
-            );
-            button(
-                905,
-                12,
-                69,
-                if b { "B  *" } else { "Scene B" },
-                SceneTab(true),
-                self.second,
-            );
-        }
-        if !play && w < 1200 {
-            button(
-                830,
-                12,
-                if w >= 1120 { w - 1056 } else { w - 838 },
-                if self.second { "B > A" } else { "A > B" },
-                SceneTab(!self.second),
-                other,
-            );
-        }
-        if w > 1360 {
-            g.text(
-                w - 385,
-                17,
-                DIM,
-                if play {
-                    "SIMULATION"
-                } else {
-                    "Ctrl+P   Commands"
-                },
-            );
-        }
+        g.block(0, 0, w, 50, PANEL);
+        g.icon(13, 9, Icon::Ridge, ACCENT, PANEL);
+        g.strong(52, 15, TEXT, "Ridgeline");
+        g.block(135, 12, 1, 26, LINE);
         button(
-            188,
+            148,
             12,
-            76,
+            83,
             if play { "Stop  F5" } else { "Play  F5" },
             Play,
             true,
         );
         if let Some(rt) = &self.runtime {
             button(
-                272,
+                243,
                 12,
                 78,
                 if rt.paused { "Resume" } else { "Pause" },
                 Pause,
                 rt.paused,
             );
-            button(357, 12, 77, "Restart", Restart, false);
+            button(329, 12, 77, "Restart", Restart, false);
             if rt.paused {
-                button(441, 12, 63, "Step", Advance, false)
+                button(414, 12, 63, "Step", Advance, false)
             }
-            g.text(516, 17, TEXT, &rt.hud());
+            g.text(491, 17, TEXT, &g.fit(&rt.hud(), w - 720));
         } else {
-            button(272, 12, 78, "+ Cube", Add, false);
-            button(358, 12, 64, "Undo", Undo, false);
-            button(428, 12, 64, "Redo", Redo, false);
+            button(239, 12, 64, "Cube", Add, false);
+            button(305, 12, 31, "", Undo, false);
+            button(337, 12, 31, "", Redo, false);
+            g.block(376, 16, 1, 18, LINE);
             button(
-                503,
+                384,
                 12,
-                72,
+                74,
                 if self.dirty { "Save *" } else { "Save" },
                 Save,
                 false,
             );
-            button(584, 12, 74, "Build", Build, false);
+            button(460, 12, 67, "Build", Build, false);
+            g.block(534, 16, 1, 18, LINE);
             button(
-                667,
+                541,
                 12,
-                78,
+                91,
                 "Content",
                 ToggleBrowser,
                 self.browser && !self.levels.show && self.layout.dock == 0,
             );
             button(
-                751,
+                636,
                 12,
-                72,
+                59,
                 "Levels",
                 Levels,
                 self.levels.show && self.browser,
             );
-        }
-        if cfg!(windows) && w >= 1120 {
-            button(
-                w - 222,
-                12,
-                126,
-                if self.frame.gpu_active() {
-                    "GPU   D3D11   F8"
-                } else if self.frame.backend_error.is_some() {
-                    "CPU fallback   F8"
+            let wide = w >= 1080;
+            let x = if wide {
+                let (a, b) = if self.second {
+                    (other, self.dirty)
                 } else {
-                    "CPU   /   GPU   F8"
+                    (self.dirty, other)
+                };
+                button(
+                    707,
+                    12,
+                    73,
+                    if a { "Scene A *" } else { "Scene A" },
+                    SceneTab(false),
+                    !self.second,
+                );
+                button(
+                    784,
+                    12,
+                    73,
+                    if b { "Scene B *" } else { "Scene B" },
+                    SceneTab(true),
+                    self.second,
+                );
+                870
+            } else {
+                button(
+                    700,
+                    12,
+                    51,
+                    if self.second { "B > A" } else { "A > B" },
+                    SceneTab(!self.second),
+                    other,
+                );
+                757
+            };
+            let width = if w >= 975 { 88 } else { 32 };
+            button(
+                x,
+                12,
+                width,
+                if width == 32 { "" } else { "Planet" },
+                Planet,
+                false,
+            );
+            if w >= 1198 {
+                button(
+                    x + width + 12,
+                    12,
+                    (w - 1157).min(191),
+                    if w >= 1320 {
+                        "Commands   Ctrl+P"
+                    } else if w >= 1239 {
+                        "Ctrl+P"
+                    } else {
+                        ""
+                    },
+                    Field(input::Field::Command),
+                    false,
+                );
+            }
+        }
+        let edge = if w >= 1146 { w - 85 } else { w - 43 };
+        if cfg!(windows) && w >= 920 {
+            let width = if w >= 1146 { 90 } else { 70 };
+            button(
+                edge - width - 6,
+                12,
+                width,
+                if self.frame.gpu_active() {
+                    "GPU   F8"
+                } else if self.frame.backend_error.is_some() {
+                    "CPU !  F8"
+                } else {
+                    "CPU   F8"
                 },
                 RendererSwitch,
                 self.frame.gpu_active(),
             );
         }
-        button(w - 89, 12, 74, "Stats", Stats, self.stats);
+        button(
+            edge,
+            12,
+            w - edge - 9,
+            if w >= 1146 { "Stats" } else { "" },
+            Stats,
+            self.stats,
+        );
         if !play {
             let flying = self.fly.anchor.is_some();
             let x = left + 130;
@@ -706,13 +869,8 @@ impl Studio {
             } else {
                 "RMB   Fly     F   Focus".into()
             };
-            g.block(
-                x,
-                bottom - 39,
-                (msg.len() as i32 * 8 + 14).min(r - x - 4),
-                27,
-                BASE,
-            );
+            let msg = g.fit(&msg, r - x - 22);
+            g.soft(x, bottom - 39, g.measure(&msg) + 16, 27, BASE);
             g.text(x + 7, bottom - 34, if flying { ACCENT } else { DIM }, &msg);
         }
         if !play {
@@ -733,26 +891,26 @@ impl Studio {
             g.block(left, 52, r - left, 41, PANEL);
             g.block(left, 92, r - left, 2, BASE);
             for (i, (tool, label)) in [
-                (Tool::Move, "Q   Move"),
-                (Tool::Scale, "W   Scale"),
-                (Tool::Rotate, "E   Rotate"),
+                (Tool::Move, "Move"),
+                (Tool::Scale, "Scale"),
+                (Tool::Rotate, "Rotate"),
             ]
             .into_iter()
             .enumerate()
             {
                 button(
-                    left + 9 + i as i32 * 97,
+                    left + 6 + i as i32 * 101,
                     59,
-                    93,
+                    99,
                     label,
                     Choose(tool),
                     self.tool == tool,
                 )
             }
             button(
-                left + 307,
+                left + 311,
                 59,
-                85,
+                78,
                 &format!("{}   Reset", self.layout.keys[3] as char),
                 ResetTool,
                 false,
@@ -926,23 +1084,46 @@ impl Studio {
         }
         g.block(0, 52, left - 1, bottom - 52, PANEL);
         g.text(
-            14,
-            67,
+            left - 26 - g.measure(&count.to_string()),
+            65,
             DIM,
-            &format!("OUTLINER    /    {}", self.scene.objects.len()),
+            &count.to_string(),
         );
-        let rows = ((bottom - 140) / 31).max(1) as usize;
-        self.scroll = self
-            .scroll
-            .min(self.scene.objects.len().saturating_sub(rows));
-        for (i, o) in self
-            .scene
-            .objects
-            .iter()
-            .enumerate()
-            .skip(self.scroll)
-            .take(rows)
-        {
+        g.icon(16, 65, Icon::Layers, ACCENT, PANEL);
+        g.strong(40, 62, TEXT, "Outliner");
+        g.block(14, 92, left - 28, 1, LINE);
+        let search = input::Field::Objects;
+        let editing = self.field == Some(search);
+        let empty = self.object_filter.is_empty();
+        let label = if editing {
+            format!("{}|", self.object_filter)
+        } else if empty {
+            "Filter objects".into()
+        } else {
+            self.object_filter.clone()
+        };
+        let width = left - if empty { 20 } else { 51 };
+        button(9, 99, width, &label, Field(search), editing);
+        if !empty {
+            button(left - 37, 99, 27, "x", ClearObjects, false);
+        }
+        let rows = ((bottom - 175) / 31).max(1) as usize;
+        self.scroll = self.scroll.min(count.saturating_sub(rows));
+        if count == 0 {
+            g.text(
+                16,
+                144,
+                DIM,
+                if self.scene.objects.is_empty() {
+                    "Empty scene"
+                } else {
+                    "No matching objects"
+                },
+            );
+        }
+        for row in self.scroll..count.min(self.scroll + rows) {
+            let i = matches.as_ref().map_or(row, |hits| hits[row]);
+            let o = &self.scene.objects[i];
             let icon = match o.behavior {
                 _ if o.surface.hidden => "H",
                 _ if o.surface.locked => "L",
@@ -955,26 +1136,16 @@ impl Studio {
             };
             button(
                 9,
-                99 + 31 * (i - self.scroll) as i32,
+                134 + 31 * (row - self.scroll) as i32,
                 left - 20,
-                &format!(
-                    "{icon} {}  {}",
-                    o.surface.layer + 1,
-                    short(
-                        &if o.parent.is_some() {
-                            format!("> {}", o.name)
-                        } else {
-                            o.name.clone()
-                        },
-                        ((left - 83) / 7) as usize
-                    )
-                ),
+                icon,
                 Select(i),
                 i == self.sel || self.marked.contains(&o.id),
             )
         }
-        button(9, bottom - 40, 83, "Reset view", Home, false);
-        button(98, bottom - 40, 80, "Road", Road, self.scene.road);
+        g.block(12, bottom - 48, left - 24, 1, LINE);
+        button(9, bottom - 40, left - 105, "Reset view", Home, false);
+        button(left - 90, bottom - 40, 80, "Road", Road, self.scene.road);
         g.block(r + 1, 52, w - r - 1, h - 82, PANEL);
         button(
             r + 8,
@@ -1073,16 +1244,17 @@ impl Studio {
                 g.text(r + 15, 497, DIM, "R restarts the simulation.");
             }
         } else if let Some(o) = self.scene.objects.get(self.sel) {
+            let panel = w - r - 28;
             let name = input::Field::Name;
             button(
                 r + 14,
                 90,
-                208,
+                panel,
                 &Self::display(self.field, &self.text, name, &short(&o.name, 22)),
                 Field(name),
                 self.field == Some(name),
             );
-            g.block(r + 14, 122, 208, 1, TILE);
+            g.block(r + 14, 122, panel, 1, TILE);
             if self.material && self.lighting_page {
                 let m = o.surface.pbr.unwrap_or_default();
                 button(r + 14, 130, 101, "Base color", LightingPage, false);
@@ -1236,9 +1408,18 @@ impl Studio {
                     o.surface.collision,
                 );
             } else {
-                g.text(r + 15, 135, DIM, "TRANSFORM");
+                g.strong(
+                    r + 15,
+                    133,
+                    TEXT,
+                    match self.tool {
+                        Tool::Move => "Position",
+                        Tool::Scale => "Scale",
+                        Tool::Rotate => "Rotation",
+                    },
+                );
                 button(
-                    r + 129,
+                    w - 108,
                     130,
                     94,
                     &format!("Step  {:.1}", self.step),
@@ -1252,14 +1433,14 @@ impl Studio {
                     .chain([o.rotation, o.tilt[0], o.tilt[1]])
                     .enumerate()
                 {
-                    let y = 161 + i as i32 * 28 + (i / 3) as i32 * 5;
+                    let y = 162 + i as i32 * 29 + (i / 3) as i32 * 6;
                     if i % 3 == 0 {
                         let selected = matches!(
                             (i, self.tool),
                             (0, Tool::Move) | (3, Tool::Scale) | (6, Tool::Rotate)
                         );
                         if selected {
-                            g.block(r + 6, y, 3, 82, ACCENT)
+                            g.block(r + 6, y + 3, 2, 79, ACCENT)
                         }
                     }
 
@@ -1273,9 +1454,9 @@ impl Studio {
                     );
                     let field = input::Field::Number(if i > 6 { i + 3 } else { i });
                     button(
-                        r + 65,
+                        r + 66,
                         y,
-                        85,
+                        panel - 119,
                         &Self::display(
                             self.field,
                             &self.text,
@@ -1285,13 +1466,19 @@ impl Studio {
                         Field(field),
                         self.field == Some(field),
                     );
-                    button(r + 155, y, 30, "-", Edit(i, -1.), false);
-                    button(r + 191, y, 30, "+", Edit(i, 1.), false);
+                    button(w - 78, y, 30, "-", Edit(i, -1.), false);
+                    button(w - 44, y, 30, "+", Edit(i, 1.), false);
                 }
-                button(r + 14, 426, 66, "Focus", Focus, false);
-                button(r + 85, 426, 66, "Copy", Duplicate, false);
-                button(r + 156, 426, 66, "Delete", Delete, false);
-                g.text(r + 15, 460, DIM, "BASE COLOR");
+                let third = (panel + 5) / 3;
+                for (j, (t, a)) in [("Focus", Focus), ("Copy", Duplicate), ("Delete", Delete)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    button(r + 14 + third * j as i32, 442, third - 5, t, a, false)
+                }
+                g.block(r + 14, 480, panel, 1, LINE);
+                g.text(r + 15, 490, DIM, "Base color");
+                g.soft(r + 100, 491, 15, 15, o.surface.tint.unwrap_or(0xffffff));
                 let tex = o
                     .texture
                     .as_ref()
@@ -1303,11 +1490,16 @@ impl Studio {
                             .unwrap_or("Missing texture")
                     })
                     .unwrap_or("Default");
-                g.text(r + 15, 480, TEXT, &short(tex, 23));
-                button(r + 14, 506, 208, "Clear texture", ClearTexture, false);
+                g.text(
+                    r + 125,
+                    490,
+                    TEXT,
+                    &g.fit(tex.rsplit(['/', '\\']).next().unwrap_or(tex), panel - 111),
+                );
+                button(r + 14, 517, panel, "Clear texture", ClearTexture, false);
             }
             if h > 640 {
-                g.text(r + 15, 550, DIM, "GEOMETRY");
+                g.strong(r + 15, 563, TEXT, "Geometry");
                 let info = match &o.asset {
                     _ if o.surface.pbr.is_some_and(|p| p.sphere) => "Sphere  /  1,216 tris".into(),
                     None => "Cube  /  12 tris".into(),
@@ -1316,7 +1508,7 @@ impl Studio {
                         _ => "Missing mesh".into(),
                     },
                 };
-                g.text(r + 15, 575, TEXT, &info);
+                g.text(r + 15, 588, DIM, &info);
             }
         }
         if self.browser && self.layout.dock != 0 && !self.levels.show {
@@ -1658,12 +1850,23 @@ impl Studio {
         } else if self.browser {
             let y = bottom + 1;
             g.block(0, y, r, tray - 31, PANEL);
-            if r > 855 {
-                button(661, y + 8, 86, "Console", Dock(1), false);
-                button(753, y + 8, 92, "Timeline", Dock(2), false);
-                if r > 1030 {
-                    button(852, y + 8, 77, "Graph", Dock(3), false);
-                    button(935, y + 8, 92, "Favorites", Filter(3), self.filter == 3);
+            let reserve = if self.lib.items.len() > ((r - 20) / 124).max(1) as usize {
+                100
+            } else {
+                6
+            };
+            for (ix, (name, action)) in [
+                ("Console", Dock(1)),
+                ("Timeline", Dock(2)),
+                ("Graph", Dock(3)),
+                ("Favorites", Filter(3)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let x = 657 + ix as i32 * 89;
+                if x + 85 <= r - reserve {
+                    button(x, y + 8, 85, name, action, ix == 3 && self.filter == 3)
                 }
             }
             for (i, t) in ["All", "Meshes", "Textures"].into_iter().enumerate() {
@@ -1681,12 +1884,12 @@ impl Studio {
             #[cfg(not(windows))]
             button(418, y + 8, 78, "Folder", Folder, false);
             #[cfg(windows)]
-            if r > 760 {
+            if r - reserve > 653 {
                 button(583, y + 8, 70, "Folder", Folder, false);
             }
             let find = input::Field::Find;
             let q = if self.query.is_empty() {
-                "Search"
+                "Search assets"
             } else {
                 &self.query
             };
@@ -1761,8 +1964,8 @@ impl Studio {
                 let b = rect(x, y + 43, 117, 112);
                 let hover = (x..x + 117).contains(&self.pointer.0)
                     && (y + 43..y + 155).contains(&self.pointer.1);
-                g.soft(x, y + 43, 117, 112, if hover { 0x404550 } else { TILE });
-                g.block(x + 2, y + 45, 113, 65, 0x22252c);
+                g.soft(x, y + 43, 117, 112, if hover { HOVER } else { 0x1d2839 });
+                g.block(x + 2, y + 45, 113, 65, WELL);
                 g.block(
                     x,
                     y + 109,
@@ -1771,13 +1974,13 @@ impl Studio {
                     if matches!(*item.data, Data::Model(_)) {
                         ACCENT
                     } else {
-                        0xeab780
+                        0xb6a5ff
                     },
                 );
                 g.image(x + 26, y + 46, 64, 64, &item.preview);
                 let (tag, color) = match &*item.data {
                     Data::Model(m) => (format!("+  {} tris", m.tris.len()), ACCENT),
-                    Data::Image(t) => (format!("{} x {}", t.w, t.h), 0xeab780),
+                    Data::Image(t) => (format!("{} x {}", t.w, t.h), 0xb6a5ff),
                 };
                 g.text(
                     x + 7,
@@ -1789,7 +1992,10 @@ impl Studio {
                     ),
                 );
                 g.text(x + 8, y + 132, DIM, &tag);
-                g.block(x + 101, y + 137, 6, 6, color);
+                g.soft(x + 99, y + 137, 7, 7, color);
+                if self.layout.favorites.contains(&item.id) {
+                    g.icon(x + 96, y + 48, Icon::Star, 0xffcf78, WELL);
+                }
                 self.buttons.push((b, Use(i)));
             }
         }
@@ -1935,15 +2141,20 @@ impl Studio {
                 &format!("X  {:.2}      Y  {:.2}      Z  {:.2}", v[0], v[1], v[2]),
             );
         }
+        if self.notice.is_some_and(|t| t.elapsed().as_millis() < 1900) {
+            let width = (g.measure(&self.status) + 30).min(w - 414);
+            g.soft(6, h - 27, width, 24, ON);
+            g.block(6, h - 23, 2, 16, ACCENT);
+        }
         g.text(
-            12,
+            16,
             h - 24,
             if self.lib.errors.is_empty() {
                 ACCENT
             } else {
                 0xffae85
             },
-            &short(&self.status, ((w - 410) / 8) as usize),
+            &g.fit(&self.status, w - 444),
         );
         let n = self.lib.errors.len() + self.catalog.missing.len();
         if self.inspect.is_none() && (n > 0 || !self.catalog.replacements.is_empty()) {
@@ -1987,9 +2198,18 @@ impl Studio {
                 .and_then(|(_, a)| match a {
                     Choose(tool) => Some(tool.hint()),
                     Select(_) => Some("Right click for object actions"),
+                    Field(input::Field::Objects) => {
+                        Some("Search by name or #ID    /    Enter selects first match")
+                    }
                     Use(_) => Some("Click to apply / Right click for preview"),
                     ResetTool => Some("Reset only the current transform tool"),
                     Play => Some("F5 to test the scene / Esc to return"),
+                    Planet => Some("Explore an Earth-sized procedural planet"),
+                    Stats => Some("Frame time and renderer statistics"),
+                    RendererSwitch => Some("Switch CPU / D3D11 renderer   F8"),
+                    Field(input::Field::Command) => {
+                        Some("Search commands, assets and objects   Ctrl+P")
+                    }
                     Save => Some("Save the active scene   Ctrl+S"),
                     Undo => Some("Undo the last edit   Ctrl+Z"),
                     Redo => Some("Redo the last edit   Ctrl+Y"),
@@ -2002,20 +2222,6 @@ impl Studio {
                 let y = if py + 58 < h { py + 24 } else { py - 36 };
                 g.soft(x, y, width, 28, BASE);
                 g.text(x + 10, y + 5, TEXT, msg);
-            } else if self.notice.is_some_and(|t| t.elapsed().as_millis() < 1900)
-                && !self.status.is_empty()
-            {
-                let width = (r - left - 28).min(454);
-                if width > 120 {
-                    g.soft(r - width - 12, bottom - 44, width, 30, BASE);
-                    g.block(r - width - 12, bottom - 42, 3, 26, ACCENT);
-                    g.text(
-                        r - width,
-                        bottom - 38,
-                        TEXT,
-                        &short(&self.status, ((width - 20) / 8) as usize),
-                    );
-                }
             }
         }
         if self.field == Some(input::Field::Command) {
@@ -2024,12 +2230,8 @@ impl Studio {
             let y = 106;
             let entries = self.commands();
             g.soft(x, y, 520, 84 + entries.len().max(1) as i32 * 32, BASE);
-            g.text(
-                x + 18,
-                y + 12,
-                ACCENT,
-                "SEARCH   /   Actions, objects, assets",
-            );
+            g.icon(x + 19, y + 13, Icon::Search, ACCENT, BASE);
+            g.strong(x + 45, y + 10, TEXT, "Commands, objects and assets");
             g.text(x + 354, y + 12, DIM, "Enter   Run   Esc   Close");
             g.block(x + 12, y + 36, 496, 30, PANEL);
             g.text(x + 22, y + 42, TEXT, &format!("{}|", short(&self.text, 53)));
@@ -2046,9 +2248,9 @@ impl Studio {
                     496,
                     30,
                     if hot {
-                        0x404550
+                        HOVER
                     } else if i == self.command_row {
-                        0x443626
+                        ON
                     } else {
                         PANEL
                     },
@@ -2066,17 +2268,9 @@ impl Studio {
 }
 
 impl Canvas {
-    fn soft(&self, x: i32, y: i32, w: i32, h: i32, color: u32) {
+    pub(super) fn soft(&self, x: i32, y: i32, w: i32, h: i32, color: u32) {
         self.block(x + 3, y, w - 6, h, color);
         self.block(x + 1, y + 1, w - 2, h - 2, color);
         self.block(x, y + 3, w, h - 6, color)
-    }
-    fn cube(&self, x: i32, y: i32, c: u32) {
-        for i in 0..7 {
-            self.block(x + i, y + 3 - i / 2, 1, 8, c);
-            self.block(x + 12 - i, y + 3 - i / 2, 1, 8, c);
-            self.block(x + i, y + 4 + i / 2, 1, 7, (c & 0xfefefe) >> 1);
-            self.block(x + 12 - i, y + 4 + i / 2, 1, 7, c - ((c & 0xfcfcfc) >> 2));
-        }
     }
 }

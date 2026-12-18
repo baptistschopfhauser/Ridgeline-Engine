@@ -1,0 +1,3 @@
+640x360 CPU, 4116 triangles, 1371558 bytes JSON, bake 217.17 ms
+direct median 9.721 ms, p95 11.448 ms, host buffers 3813376 bytes
+baked median 13.993 ms, p95 14.766 ms, host buffers 4967168 bytes

@@ -1,6 +1,6 @@
 # Ridgeline feature roadmap
 
-[All 345 requests](FEATURE_BACKLOG.csv) | [Versioned delivery plan](DEVELOPMENT_PLAN.md) | [Lighting guide](LIGHTING.md)
+[All 345 requests](FEATURE_BACKLOG.csv) | [Versioned delivery plan](DEVELOPMENT_PLAN.md) | [Lighting guide](LIGHTING.md) | [Planet flight and terrain plan](PLANET.md)
 
 This expansion tracks 17 categories. Filter by **Work item** to count 342 distinct tasks. Cloud shadows, traced reflections and traced shadows each appear twice. Every original entry retains its own source ID. The 77 partial tasks have code references and limited scope. The other 265 are planned. An implementation needs a recorded acceptance run before it can move to Done. A partial task can be useful today without completing an entire rendering technique.
 

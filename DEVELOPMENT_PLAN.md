@@ -1,6 +1,6 @@
 # Ridgeline Engine development plan
 
-**13 December 2026 | 0.16.0 Windows follow-up | Native Rust | Windows and Linux**
+**18 December 2026 | 0.16.0 Windows follow-up | Native Rust | Windows and Linux**
 
 **Next action (0.8.1-2)** — Check [Native checks](https://github.com/baptistschopfhauser/Ridgeline-Engine/actions/workflows/native.yml) on the same commit for Windows and Ubuntu. If there is no run, dispatch the workflow on main. Record the run URL and download both reports.
 
@@ -9,6 +9,14 @@
 ## [0.16.0 Windows follow-up](RELEASE.md)
 
 The Windows CPU editor and exported player have a separate stable build. D3D11 remains experimental. The cross-platform reliability and GPU reviews remain open.
+
+## Horizon follow-up
+
+- [x] [Editor](docs/editor.png) with custom icons, tool shortcuts, responsive toolbar, outliner name and ID filter, independent content search and footer notifications. Verified toolbar bounds at 12 widths from 920 to 1320 pixels on Windows.
+- [x] [Planet flight](PLANET.md) in a separate editor view. Full-scale radius, four altitude presets, great-circle travel, procedural shading, cached detail rendering and scene preservation.
+- [x] [Light gallery](LIGHTING.md) with live and baked diffuse probes, limited box lightmaps and a CPU path-traced PNG export.
+- [ ] Complete the [next terrain steps](PLANET.md) before attempting a real-world playable region. Verify native Linux rendering and controls.
+- [ ] Follow the [graphics and simulation roadmap](FEATURE_ROADMAP.md) for the full feature request list.
 
 ## 0.8.1 checklist at a glance
 
@@ -30,13 +38,13 @@ The full checklist below separates tests that passed locally from implementation
 | 0.9 — GPU rendering | The CPU backend accepts scene snapshots and reports timings. Windows F8 switching and GPU color and picking comparisons pass. | Native GPU presentation, DX12 and Vulkan, cross-platform visual parity and recovery tests. |
 | 0.10 — Workspace | Two independent scene documents, Ctrl+P asset search, a live top inset, resizable panels and a floating Windows session window. | General docking, physical monitor changes and DPI verification. |
 | 0.11 - Kernel | Parent links, schema checks, simulation, cancellation and static systems. | Full ECS, workspace separation and leak measurement. |
-| 0.12 - Materials | [Material Lab](docs/materials.png), direct lights and [GPU timings](benchmarks/windows-012.txt). | Shadow qualification, per-pixel normal maps, probes, Forward+ and deferred comparison. |
+| 0.12 - Materials | [Material Lab](docs/materials.png), direct lights and [GPU timings](benchmarks/windows-012.txt). | Shadow qualification, per-pixel normal maps, reflection probes, Forward+ and deferred comparison. |
 | 0.13 - Viewport | Six views, orbit, triangle sweeps, camera paths, locking and group edits. | DPI, clipped picking and shader cost measurements. |
 | 0.14 - Physics | [Meridian Bay](docs/bay.png), fixed-step replay and box playground. | Character slopes, suspension, general bodies and Rapier comparison. |
 | 0.15 - Assets | Favorites, source recovery, failed refresh protection and bulk fixture. | Large assets, dependency graphs and format coverage. |
 | 0.16 - Graph | [Four presets](docs/graph.png), live texture bake, persistence and source generation. | WGSL compilation, shader diagnostics and advanced shading. |
 
-The Windows hierarchy build passed 122 tests, up from 79 at the original 0.16 tag. See [the follow-up checks](FOLLOWUP.md) for subsequent changes. The individual checks below describe the shipped subset. Passing a fixture review does not complete the other tasks in that milestone.
+The Windows Horizon build passed 135 tests, up from 79 at the original 0.16 tag. See [the follow-up checks](FOLLOWUP.md) for subsequent changes. The individual checks below describe the shipped subset. Passing a fixture review does not complete the other tasks in that milestone.
 
 Git records v0.8.0 at b91941f, RC1 work at 12ed03f and the README at b155481. The local origin/main reference pointed to b155481 at review time.
 
@@ -198,7 +206,7 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.11-3** *In progress* - Add fixed and variable schedules, events, jobs, async loading, cancellation, memory tracking and resource budgets. Profile before adding custom allocators. [Evidence](src/runtime.rs)
   - [x] Run gameplay at a fixed step with interpolated display poses.
   - [x] Deliver pickup IDs each tick and support cancellation between asset files with a bounded cache. [Evidence](src/runtime.rs)
-  - [x] Report baked texture bytes and per-frame bake counts. Test a working set of 129 materials through reuse, edit and removal. [Evidence](src/render.rs)
+  - [x] Report baked texture bytes and per-frame bake counts. Check 129 resident entries across scenes, with 128 active material graphs and one from a previous scene. [Evidence](src/render.rs)
   - [ ] General job orchestration, display systems and broader memory reports.
 - [ ] **0.11-4** *In progress* - Define plugin manifests, dependency resolution, configuration and module loading. Start with statically registered Rust plugins. Isolate reloadable code behind a versioned boundary.
   - [x] Check static plugin API, dependency order and refusal to unload required systems. [Evidence](crates/kernel/src/lib.rs)
@@ -221,7 +229,8 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.12-3** *In progress* - Add directional, point, spot and area lights, image-based lighting, reflection probes, dynamic and cascaded shadows, contact shadows and ambient occlusion.
   - [x] Render sun, point, spot and four-sample area lighting, analytic sky and ground contacts. [Evidence](src/lighting.rs)
   - [x] Rasterize and blend two directional depth maps for the ground and PBR triangles. Test moving objects and budget fallback. [Evidence](src/shadows.rs)
-  - [ ] IBL, probes, local light shadow maps, per-pixel receivers and scene AO.
+  - [x] Test first-order diffuse probes, matte box charts and editable time and lamp temperature in the [gallery](LIGHTING.md).
+  - [ ] IBL, reflection probes, local light shadow maps, per-pixel receivers and scene AO.
 - [ ] **0.12-4** Build a Forward+ path. Prototype deferred lighting against the same test scenes and document the cost of each path.
 
 - [ ] **0.12-G** *In progress* - Release review. Capture a material sphere grid and indoor and outdoor lighting tests. Moving lights update correctly, shadow seams stay within agreed visual tolerances and GPU times are recorded.
@@ -352,6 +361,8 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.19-1** Implement world partition cells, sublevels, layers, streaming volumes, async load and unload, persistence, map editor and regional budgets.
 - [ ] **0.19-2** *In progress* - Add large coordinates and origin shifting. Keep physics, audio hooks, navigation, saves and editor selection aligned across cell transitions. [Evidence](src/lib.rs)
   - [x] Test large-coordinate tile crossings and regeneration of streamed buildings.
+  - [x] Test metre-scale travel through both poles and camera-relative offsets from 2 m to 36,000 km. [Evidence](src/globe.rs)
+  - [ ] Stream georeferenced terrain, with seam tests and a measured cache budget. [Plan](PLANET.md)
   - [ ] Verify origin shifts across persistent entities, audio, navigation, physics and saved scenes.
 - [ ] **0.19-3** Build terrain creation, heightmap import, sculpt, raise, lower, smooth, flatten, erosion, texture paint, LOD, procedural mountains, valleys, caves and biomes.
 - [ ] **0.19-4** Add foliage painting, procedural forests, grass, wind, road and river splines, lakes, ocean, water reflections, procedural buildings, cities and seeded generation graphs.
@@ -376,7 +387,9 @@ Skip the fetch step when using the vendored offline archive. Run native window t
 - [ ] **0.21-2** Add texture streaming, virtual textures, VRAM budgets, frame pacing, VSync and adaptive resolution. Validate shader and upload stalls.
 - [ ] **0.21-3** Deliver advanced lighting, post-processing, atmosphere and effects work packages below. Add cloth, soft bodies, fracture and destruction budgets.
 - [ ] **0.21-4** Build quality presets with feature detection and fallbacks. Compare dense city, forest and storm scenes at 1080p, 1440p and 4K.
-- [ ] **0.21-X5 · Lighting and atmosphere** Add baked lighting, dynamic global illumination, screen-space reflections and optional ray tracing. Build physical sky, atmospheric scattering, day and night, volumetric clouds and fog, rain, snow, wind, wet surfaces and lightning. **Verify** Compare noon, sunset, rainy night and indoor transitions with ray tracing on and off.
+- [ ] **0.21-X5 · Lighting and atmosphere** *In progress* - Add baked lighting, dynamic global illumination, screen-space reflections and optional ray tracing. Build physical sky, atmospheric scattering, day and night, volumetric clouds and fog, rain, snow, wind, wet surfaces and lightning. **Verify** Compare noon, sunset, rainy night and indoor transitions with ray tracing on and off.
+  - [x] Run a bounded CPU bake, background live updates, gallery save and reload and deterministic path trace tests. [Evidence](src/baseline.rs)
+  - [ ] Validate leaks and moving occluders, implement reflection and weather paths, and compare scenes across both platforms.
 - [ ] **0.21-X6 · Post-processing** Implement bloom, motion blur, depth of field, color grading, LUTs, lens flare, grain, vignette and automatic exposure. Compare FXAA, TAA and MSAA on compatible paths. Evaluate FSR and DLSS with license, device and Rust integration checks. **Verify** Capture temporal ghosting, static detail, GPU time and input latency. Keep native resolution available.
 - [ ] **0.21-X7 · Effects** Build CPU and GPU emitters, a VFX node editor, particle collision, vector fields, trails, volumetric effects, particle LOD and profiler. Ship fire, smoke, spark, rain, snow, dust, splash and lightning examples. **Verify** Stress overlapping emitters and enforce budgets. Verify effect cleanup after a world cell unload.
 

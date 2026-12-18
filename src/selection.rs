@@ -48,6 +48,10 @@ impl Region {
 }
 impl Studio {
     pub fn pointer_down(&mut self, x: i32, y: i32, ctrl: bool, shift: bool, alt: bool) {
+        if self.planet.is_some() {
+            self.click(x, y);
+            return;
+        }
         if self.board.open {
             self.board_down(x, y);
             return;

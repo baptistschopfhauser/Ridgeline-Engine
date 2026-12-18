@@ -156,7 +156,7 @@ pub(super) struct Canvas(Display, Id, Gc);
 impl Canvas {
     pub(super) fn ink(&self, c: u32) {
         unsafe {
-            XSetForeground(self.0, self.2, (c.swap_bytes() >> 8) as Id);
+            XSetForeground(self.0, self.2, c as Id);
         }
     }
     pub(super) fn fill(&self, r: Rect, c: u32) {
@@ -172,6 +172,14 @@ impl Canvas {
                 (r.bottom - r.top) as u32,
             );
         }
+    }
+    pub(super) fn measure(&self, t: &str) -> i32 {
+        t.len() as i32 * 6
+    }
+    pub(super) fn strong(&self, x: i32, y: i32, color: u32, t: &str) {
+        self.ink(color);
+        self.label(x, y, t);
+        self.label(x + 1, y, t)
     }
     pub(super) fn label(&self, x: i32, y: i32, t: &str) {
         unsafe {

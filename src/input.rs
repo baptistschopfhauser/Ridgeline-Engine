@@ -17,6 +17,7 @@ impl Tool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Find,
+    Objects,
     Command,
     Wiring,
     Tint,
@@ -49,12 +50,41 @@ impl Studio {
                 .collect::<String>()
         )
     }
+    /// Preserve scene indices for picking, context menus and edits after filtering.
+    pub fn object_matches(&self) -> Option<Vec<usize>> {
+        let text = self.object_filter.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let query = text.to_lowercase();
+        let id = query
+            .strip_prefix('#')
+            .and_then(|id| id.parse::<u32>().ok());
+        Some(
+            self.scene
+                .objects
+                .iter()
+                .enumerate()
+                .filter_map(|(i, o)| {
+                    let matches = if let Some(id) = id {
+                        o.id == id
+                    } else {
+                        o.name.to_lowercase().contains(&query)
+                    };
+                    matches.then_some(i)
+                })
+                .collect(),
+        )
+    }
     pub fn type_char(&mut self, c: char) {
         let Some(f) = self.field else { return };
         match c {
             '\u{1b}' => {
                 self.field = None;
-                if f == Field::Find {
+                if f == Field::Objects {
+                    self.object_filter.clear();
+                    self.scroll = 0;
+                } else if f == Field::Find {
                     self.query.clear()
                 }
                 return;
@@ -68,6 +98,11 @@ impl Studio {
                     if let Some((_, a)) = self.commands().get(self.command_row) {
                         self.act(*a);
                     }
+                } else if f == Field::Objects {
+                    if let Some(i) = self.object_matches().and_then(|hits| hits.first().copied()) {
+                        self.act(Action::Select(i));
+                        self.scroll = 0;
+                    }
                 } else if f != Field::Find {
                     self.act(super::Action::ApplyText(f))
                 }
@@ -79,6 +114,10 @@ impl Studio {
             _ => return,
         }
         self.command_row = 0;
+        if f == Field::Objects {
+            self.object_filter.clone_from(&self.text);
+            self.scroll = 0;
+        }
         if f == Field::Find {
             self.query = self.text.clone();
             self.page = 0;

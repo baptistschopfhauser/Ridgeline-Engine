@@ -53,6 +53,24 @@ impl Canvas {
             FillRect(self.0, &r, GetStockObject(DC_BRUSH));
         }
     }
+    pub(super) fn measure(&self, t: &str) -> i32 {
+        let v: Vec<_> = t.encode_utf16().collect();
+        let mut size = windows_sys::Win32::Foundation::SIZE::default();
+        unsafe {
+            GetTextExtentPoint32W(self.0, v.as_ptr(), v.len() as i32, &mut size);
+        }
+        size.cx
+    }
+    pub(super) fn strong(&self, x: i32, y: i32, color: u32, t: &str) {
+        unsafe {
+            let font = CreateFontW(-16, 0, 0, 0, 650, 0, 0, 0, 1, 0, 0, 5, 0, w!("Segoe UI"));
+            let old = SelectObject(self.0, font);
+            self.ink(color);
+            self.label(x, y, t);
+            SelectObject(self.0, old);
+            DeleteObject(font);
+        }
+    }
     pub(super) fn label(&self, x: i32, y: i32, t: &str) {
         let v: Vec<_> = t.encode_utf16().collect();
         unsafe {
@@ -509,6 +527,54 @@ fn editor_snapshot() {
         GdiFlush();
         let buf = std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize);
         fs::write("target/editor.bgra", buf).unwrap();
+        for width in [
+            920, 974, 975, 1079, 1080, 1145, 1146, 1197, 1198, 1239, 1280, 1320,
+        ] {
+            let height = if width == 920 { 580 } else { 800 };
+            app.draw(Canvas(dc), width, height);
+            let toolbar: Vec<_> = app.buttons.iter().filter(|(r, _)| r.top < 50).collect();
+            for (i, (r, _)) in toolbar.iter().enumerate() {
+                assert!(r.left >= 0 && r.right <= width);
+                for (other, _) in &toolbar[i + 1..] {
+                    assert!(
+                        r.right <= other.left || other.right <= r.left,
+                        "toolbar overlap at {width}"
+                    );
+                }
+            }
+            if width == 920 {
+                GdiFlush();
+                fs::write(
+                    "target/compact.bgra",
+                    std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
+                )
+                .unwrap();
+            }
+        }
+        let (button, _) = app
+            .buttons
+            .iter()
+            .find(|(_, a)| matches!(a, Action::Planet))
+            .unwrap();
+        app.click(button.left + 8, button.top + 8);
+        assert!(app.planet.is_some());
+        for (index, name) in [(3, "planet"), (2, "orbit"), (0, "ground")] {
+            app.planet.as_mut().unwrap().preset(index);
+            app.planet
+                .as_mut()
+                .unwrap()
+                .refine_for_snapshot((w as usize, h as usize));
+            app.draw(Canvas(dc), w, h);
+            GdiFlush();
+            fs::write(
+                format!("target/{name}.bgra"),
+                std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize),
+            )
+            .unwrap();
+        }
+        app.click(44, 34);
+        assert!(app.planet.is_none());
+        app.draw(Canvas(dc), w, h);
         // Compare the actual composited viewport, including the gizmo, not just its buffers.
         let mut check = Studio::new(Scene::default());
         check.lib = Library::scan(root);
